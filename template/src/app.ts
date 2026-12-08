@@ -9,7 +9,7 @@ import { createApiKeys, createSessions } from './auth.ts';
 import type { Config } from './config.ts';
 import { type Caller, createMcpServer, SCOPES } from './mcp.ts';
 import { createNotes, NoteError } from './notes.ts';
-import { createNotifier, describeError, MANUAL_PROVIDERS, type ManualProvider } from './notify.ts';
+import { createAppNotifier, describeError, MANUAL_PROVIDERS, type ManualProvider, OWNER } from './notify.ts';
 import { CONSENT_CSP, consentPage, loginPage, messagePage, PAGE_CSP } from './pages.ts';
 
 const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
@@ -18,7 +18,7 @@ const staticFiles: Record<string, string> = { '/': 'index.html', '/app.js': 'app
 const types: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8' };
 
 export function createApp(config: Config, db: DatabaseSync, options: { post?: PostOptions } = {}) {
-  const notifier = createNotifier(db, {
+  const notifier = createAppNotifier(db, {
     serviceName: config.serviceName,
     policy: config.webhookPolicy,
     ...(options.post && { post: options.post }),
@@ -126,7 +126,7 @@ export function createApp(config: Config, db: DatabaseSync, options: { post?: Po
     if (!request) return html(messagePage(config.serviceName, '만료된 요청입니다', '연결하려던 앱에서 다시 시도해 주세요.'), 404);
     const scopes = request.scopes.map((s) => s.name).filter((name) => picked.includes(name));
     const target =
-      form.decision === 'approve' && scopes.length ? await oauth.approve(id, { subject: 'owner', scopes }) : await oauth.deny(id);
+      form.decision === 'approve' && scopes.length ? await oauth.approve(id, { subject: OWNER, scopes }) : await oauth.deny(id);
     if (!target) return html(messagePage(config.serviceName, '만료된 요청입니다', '연결하려던 앱에서 다시 시도해 주세요.'), 404);
     return c.redirect(target, 303);
   });
@@ -157,31 +157,37 @@ export function createApp(config: Config, db: DatabaseSync, options: { post?: Po
   api.get('/notes', (c) => c.json(notes.list()));
   api.post('/notes', async (c) => {
     const input = await body(c);
-    return c.json(notes.add({ title: String(input.title ?? ''), body: String(input.body ?? '') }), 201);
+    return c.json(await notes.add({ title: String(input.title ?? ''), body: String(input.body ?? '') }), 201);
   });
-  api.delete('/notes/:id', (c) => c.json({ deleted: notes.delete(c.req.param('id')) }));
+  api.delete('/notes/:id', async (c) => c.json({ deleted: await notes.delete(c.req.param('id')) }));
   api.get('/connections', async (c) =>
-    c.json({ mcpUrl, grants: await oauth.grants('owner'), keys: keys.list(), ...notifier.status(), failures: notifier.failures() }),
+    c.json({
+      mcpUrl,
+      grants: await oauth.grants(OWNER),
+      keys: keys.list(),
+      ...(await notifier.status(OWNER)),
+      failures: (await notifier.failures(OWNER)).failures,
+    }),
   );
   api.post('/keys', async (c) => c.json(keys.create(String((await body(c)).name ?? '')), 201));
   api.delete('/keys/:id', (c) => c.json({ removed: keys.remove(c.req.param('id')) }));
-  api.delete('/grants/:id', async (c) => c.json({ removed: await oauth.revokeGrant('owner', c.req.param('id')) }));
+  api.delete('/grants/:id', async (c) => c.json({ removed: await oauth.revokeGrant(OWNER, c.req.param('id')) }));
   api.post('/webhooks/grok', async (c) =>
-    c.json(await notifier.prepareGrok({ url: String((await body(c)).url ?? ''), rotateSecret: true })),
+    c.json(await notifier.prepareGrok(OWNER, { url: String((await body(c)).url ?? ''), rotateSecret: true })),
   );
   api.post('/webhooks/:provider', async (c) => {
     const name = provider(c.req.param('provider'));
     if (name === 'grok') throw new NoteError('Grok은 /webhooks/grok을 씁니다.');
     const input = await body(c);
-    return c.json(await notifier.setWebhook({ provider: name, url: String(input.url ?? ''), secret: String(input.secret ?? '') }));
+    return c.json(await notifier.setWebhook(OWNER, { provider: name, url: String(input.url ?? ''), secret: String(input.secret ?? '') }));
   });
   api.post('/webhooks/:provider/test', async (c) => {
     const input = await body(c);
     const replacementId = typeof input.replacementId === 'string' ? input.replacementId : undefined;
-    return c.json(await notifier.test({ provider: provider(c.req.param('provider')), ...(replacementId && { replacementId }) }));
+    return c.json(await notifier.test(OWNER, { provider: provider(c.req.param('provider')), replacementId }));
   });
-  api.delete('/webhooks/:provider', (c) => c.json(notifier.remove(provider(c.req.param('provider')))));
-  api.post('/failures/:id/retry', (c) => c.json({ queued: notifier.retry(c.req.param('id')) }));
+  api.delete('/webhooks/:provider', async (c) => c.json(await notifier.remove(OWNER, { provider: provider(c.req.param('provider')) })));
+  api.post('/failures/:id/retry', async (c) => c.json(await notifier.retry(OWNER, c.req.param('id'))));
   app.route('/api', api);
 
   app.get('/healthz', (c) => c.json({ ok: true }));

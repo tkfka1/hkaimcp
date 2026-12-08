@@ -5,6 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { generateWebhookSecret, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
 import { z } from 'zod';
+import { OWNER } from '../src/notify.ts';
 import { login, type Received, startApp, startReceiver } from './helpers.ts';
 
 /** Notifications to every provider, set up the way an agent does it: through MCP tools. */
@@ -167,26 +168,22 @@ describe('template: notifications', () => {
     answer = () => ({ status: 503 });
     await call('add_note', { title: '재시도' });
     await app.notifier.deliverDue();
-    const row = app.db
-      .prepare("SELECT state, attempts, due_at FROM deliveries WHERE target_id = 'bearer' ORDER BY rowid DESC LIMIT 1")
-      .get() as {
-      state: string;
-      attempts: number;
-      due_at: number;
-    };
-    assert.deepEqual([row.state, row.attempts], ['queued', 1]);
-    assert.ok(row.due_at > Date.now() + 10_000, 'waits before the next attempt');
+    const [row] = await app.notifier.deliveries(OWNER, { targetId: 'bearer:owner', limit: 1 });
+    assert.deepEqual([row?.state, row?.attempts], ['queued', 1]);
+    assert.ok((row?.dueAt ?? 0) > Date.now() + 10_000, 'waits before the next attempt');
 
     answer = () => ({ status: 410 });
-    app.db.prepare("UPDATE deliveries SET due_at = 0 WHERE target_id = 'bearer'").run();
+    app.db.prepare("UPDATE notify_deliveries SET due_at = 0 WHERE target_id = 'bearer:owner'").run();
     await app.notifier.deliverDue();
-    const [failure] = await call('list_notification_failures');
+    const {
+      failures: [failure],
+    } = await call('list_notification_webhook_failures', { provider: 'bearer' });
     assert.deepEqual([failure.provider, failure.status, failure.attempts], ['bearer', 410, 2]);
 
     answer = () => ({ status: 200 });
-    assert.equal(app.notifier.retry(failure.id), true);
+    assert.deepEqual(await call('retry_notification_webhook_delivery', { failureId: failure.failureId }), { queued: true });
     await app.notifier.deliverDue();
-    assert.equal((await call('list_notification_failures')).length, 0);
+    assert.equal((await call('list_notification_webhook_failures')).failures.length, 0);
   });
 
   it('the web screen sets up Grok and Paseo through the same API it uses', async () => {

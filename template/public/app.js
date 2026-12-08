@@ -137,10 +137,10 @@ async function loadConnections() {
   targets.replaceChildren(
     ...data.targets.map((target) =>
       row({
-        title: `${providerNames[target.provider] ?? target.provider}${target.event ? ` · ${target.event}` : ''}`,
+        title: `${target.label ?? providerNames[target.provider] ?? target.provider}${target.events ? ` · ${target.events.join(', ')}` : ''}`,
         meta: `${target.url} · ${target.testedAt ? `테스트 통과 ${when(target.testedAt)}` : '테스트 전 (알림을 받지 않음)'}`,
         actions:
-          target.provider === 'mcp-events'
+          target.kind !== 'manual'
             ? []
             : [
                 button('테스트', () => test(target.provider)),
@@ -166,7 +166,7 @@ async function loadConnections() {
         meta: `${providerNames[failure.provider] ?? failure.provider ?? '삭제된 대상'} · 응답 ${failure.status ?? '없음'} · ${failure.attempts}번 시도 · ${when(failure.failedAt)}`,
         actions: [
           button('다시 보내기', async () => {
-            await api(`/failures/${failure.id}/retry`, { method: 'POST' });
+            await api(`/failures/${failure.failureId}/retry`, { method: 'POST' });
             loadConnections();
           }),
         ],

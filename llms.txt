@@ -3,7 +3,7 @@
 > Library and service template for MCP servers that AI agents connect to: Grok Bot, OpenAI dots (ChatGPT), Meta Muse, Paseo Hub, Codex CLI, Claude Code. Provides an OAuth 2.1 authorization server for MCP (Web-standard Request/Response), signed webhook delivery with an SSRF guard, Grok Bot and Standard Webhooks signing, and the MCP events extension. TypeScript, Node 24, no runtime dependencies.
 
 Install: hkaimcp is NOT on the npm registry; `npm install hkaimcp` fails with 404. Install the GitHub Release tarball:
-`npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.1/hkaimcp-0.2.1.tgz` (newer versions: https://github.com/tkfka1/hkaimcp/releases).
+`npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.3.0/hkaimcp-0.3.0.tgz` (newer versions: https://github.com/tkfka1/hkaimcp/releases).
 
 New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && npm install`. The template is Hono + `@modelcontextprotocol/sdk` + hkaimcp + hkaiservice UI + node:sqlite, and runs TypeScript directly (no build). Replace the example "notes" feature; keep OAuth, API keys and notifications.
 
@@ -18,13 +18,15 @@ New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && n
 ## Template source (reference implementation)
 
 - [src/app.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/app.ts): mounting `oauth.handle`, `/mcp` with OAuth or API key, consent page routes, owner API.
-- [src/mcp.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/mcp.ts): tools registered per scope, notification tools, `events/list|subscribe|unsubscribe` handlers.
-- [src/notify.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/notify.ts): event outbox, delivery loop with retries, Grok key replacement flow, Paseo/Bearer/Discord, dots subscriptions, Muse polling.
+- [src/mcp.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/mcp.ts): the service's tools per scope, then `registerNotificationTools` for notifications and `events/*`.
+- [src/notify.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/notify.ts): the service's events and its notifier (hkaimcp/notify on node:sqlite).
 - [src/pages.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/pages.ts): consent page and CSP (no `form-action` on the consent page).
 
 ## Library API
 
 - `hkaimcp/oauth`: `createOAuthServer({ issuer, resource, consentUrl, scopes, store })` → `handle(request)`, `authenticate(authorizationHeader)`, `unauthorized()`, `pending(id)`, `approve(id, { subject, scopes })`, `deny(id)`, `grants(subject)`, `revokeGrant(subject, id)`; stores `sqliteStore(db)`, `memoryStore()`, interface `OAuthStore`.
+- `hkaimcp/notify`: `createNotifier({ store, events, serviceName, policy })` → per-owner `emit(owner, type, data, text)`, `deliverDue()`/`start()`, `status`, `prepareGrok`, `setWebhook`, `test`, `remove`, `failures`, `retry`, `subscribe`/`unsubscribe`/`removeSubscriber`, `addWebhook`/`updateWebhook`, `unread`, `purge`, `removeOwner`; stores `sqliteNotifyStore(db)`, `memoryNotifyStore()`, interface `NotifyStore`.
+- `hkaimcp/mcp`: `registerNotificationTools(server, notifier, { owner, subscriber, read, write })` registers get/set/test/remove_notification_webhook, prepare_grok_webhook, list_notification_webhook_failures, retry_notification_webhook_delivery, list_unread_activity and events/list|subscribe|unsubscribe; `NOTIFICATION_INSTRUCTIONS` for server instructions. Needs `@modelcontextprotocol/sdk` and `zod`.
 - `hkaimcp/webhooks`: `postWebhook(url, body, headers, { policy: 'public' | 'local' })`, `parseCallbackUrl`, `resolveDestination`, `deliveryOutcome(status, attempts)`, `retryDelay(attempts)`.
 - `hkaimcp/providers`: `grok`, `paseo`, `bearer`, `discord`, `mcpEvents` (OpenAI dots), `muse` (polling); `provider.request(target, message)` → `{ body, headers }`; `getProvider(id)`, `detectClient(redirectUri)`.
 - `hkaimcp/signing`: `signGrokWebhook`, `verifyGrokWebhook`, `signStandardWebhook`, `verifyStandardWebhook`, `generateWebhookSecret`, `generateGrokSecret`.
@@ -33,7 +35,7 @@ New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && n
 
 ## Rules
 
-- Do not re-implement OAuth, webhook signing or URL safety checks; use hkaimcp.
+- Do not re-implement OAuth, notifications, webhook signing or URL safety checks; use hkaimcp.
 - Never `fetch` a user-supplied webhook URL directly; use `postWebhook` (or the template's notifier).
 - Register MCP tools only for the scopes the caller has (`read` / `write`), with `annotations`.
 - Check webhook URLs when they are saved (`parseCallbackUrl` + `resolveDestination`), not only when sending, so a bad URL fails right away.

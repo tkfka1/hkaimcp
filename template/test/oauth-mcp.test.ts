@@ -92,7 +92,7 @@ describe('template: OAuth + MCP end to end', () => {
   it('read-only approval hides write tools', async () => {
     const { client } = await connect(['read']);
     const tools = (await client.listTools()).tools.map((tool) => tool.name).sort();
-    assert.deepEqual(tools, ['get_notification_webhook', 'list_notes', 'list_notification_failures', 'list_unread_activity']);
+    assert.deepEqual(tools, ['get_notification_webhook', 'list_notes', 'list_notification_webhook_failures', 'list_unread_activity']);
     const denied = await client.callTool({ name: 'add_note', arguments: { title: 'x' } });
     assert.equal(denied.isError, true);
     await client.close();
@@ -100,7 +100,7 @@ describe('template: OAuth + MCP end to end', () => {
 
   it('read+write approval can add notes, and the grant shows up for the owner', async () => {
     const { client } = await connect(['read', 'write']);
-    assert.equal((await client.listTools()).tools.length, 10);
+    assert.equal((await client.listTools()).tools.length, 11);
     const added = await client.callTool({ name: 'add_note', arguments: { title: '첫 메모', body: '본문' } });
     assert.equal(added.isError, undefined);
     const listed = JSON.parse(text(await client.callTool({ name: 'list_notes', arguments: {} })));
@@ -168,7 +168,7 @@ describe('template: OAuth + MCP end to end', () => {
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }),
     );
-    assert.equal((await client.listTools()).tools.length, 10);
+    assert.equal((await client.listTools()).tools.length, 11);
     await client.close();
   });
 

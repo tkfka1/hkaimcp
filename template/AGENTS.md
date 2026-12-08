@@ -19,7 +19,7 @@ This service follows the hkyo stack ([docs/stack.md](https://github.com/tkfka1/h
 - Replace the example domain (`src/notes.ts`, the note tools in `src/mcp.ts`, the 메모 tab) with the service's own features.
 - Register MCP tools inside the scope checks in `src/mcp.ts`: read tools under `read`, anything that changes data under `write`.
   Give every tool `annotations` (readOnlyHint, destructiveHint, openWorldHint).
-- When something happens that agents should hear about, call `notifier.emit(type, data, text)` and add the type to `EVENTS` in `src/notify.ts`.
+- When something happens that agents should hear about, call `notifier.emit(OWNER, type, data, text)` and add the type to `EVENTS` in `src/notify.ts`. Notification tools come from `registerNotificationTools`; do not write your own.
 - Webhook URLs always go through `notifier` (which uses hkaimcp's guard). Never `fetch` a user-supplied URL directly.
 - Store secrets only as hashes unless they must be read back to sign (webhook secrets).
 - State-changing web routes require a same-origin request (see `/api` in `src/app.ts`).

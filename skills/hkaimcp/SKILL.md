@@ -12,7 +12,7 @@ Docs index: https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt — r
 hkaimcp is not on npm. `npm install hkaimcp` returns 404. Use the GitHub Release tarball:
 
 ```sh
-npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.1/hkaimcp-0.2.1.tgz
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.3.0/hkaimcp-0.3.0.tgz
 ```
 
 Check https://github.com/tkfka1/hkaimcp/releases for a newer version and use its URL.
@@ -22,14 +22,14 @@ Check https://github.com/tkfka1/hkaimcp/releases for a newer version and use its
 1. `npx degit tkfka1/hkaimcp/template <dir> && cd <dir> && npm install && cp .env.example .env`
 2. Read `AGENTS.md` in the copy and follow it.
 3. Replace the example feature: `src/notes.ts`, the note tools in `src/mcp.ts`, the 메모 tab in `public/`. Keep OAuth, API keys and notifications.
-4. When something agents should hear about happens, call `notifier.emit(type, data, text)` and add the type to `EVENTS` in `src/notify.ts`.
+4. When something agents should hear about happens, call `notifier.emit(OWNER, type, data, text)` and add the type to `EVENTS` in `src/notify.ts`.
 5. Rename `tokenPrefix` in `src/config.ts`. Update tests in `test/` for the new feature.
 6. `npm run check` must pass.
 
 ## Existing service
 
 1. Install (above). Find the hand-written pieces: OAuth endpoints, token hashing, PKCE, webhook signing (`X-Grokbot-Signature`, `webhook-signature`), private-IP checks before sending webhooks.
-2. Replace them with `createOAuthServer` (`hkaimcp/oauth`), `postWebhook` + providers (`hkaimcp/webhooks`, `hkaimcp/providers`), `verifyCallback` / `parseSubscribeParams` (`hkaimcp/events`).
+2. Replace them with `createOAuthServer` (`hkaimcp/oauth`) and `createNotifier` + `registerNotificationTools` (`hkaimcp/notify`, `hkaimcp/mcp`). Keep the notification tool names: they are the ones Grok Bot routines already call.
 3. Keep what clients already depend on: MCP URL, scope names, token prefix, payload shapes. If stored tokens cannot be migrated, say that existing connections must reconnect.
 4. Mount `oauth.handle(request)` before other routes; on `/mcp` call `oauth.authenticate(header)` and return `oauth.unauthorized()` when it is missing.
 5. Run the project's checks and the official MCP SDK client against the server.

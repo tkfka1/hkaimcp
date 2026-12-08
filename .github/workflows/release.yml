@@ -5,7 +5,7 @@ name: Release
 #   3. publish to npm with provenance, only if the repository secret NPM_TOKEN is set.
 on:
   push:
-    tags: ['v*']
+    tags: ["v*"]
 permissions:
   contents: write
   id-token: write
@@ -15,8 +15,8 @@ jobs:
     env:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+- `hkaimcp/oauth`: per-address rate limits on `/register`, `/authorize`, `/token` and `/revoke`, with the MCP SDK's defaults
+  (20 registrations an hour; 100 authorizations, 50 token and 50 revoke calls per 15 minutes). Pass the caller's address:
+  `oauth.handle(request, { clientAddress })`. Over the limit: `429 too_many_requests` with `Retry-After`. Tune with
+  `rateLimits`, or turn off with `rateLimits: false`. Without a `clientAddress` nothing is limited, as in 0.2.0.
+
 ## 0.2.0
 
 - `hkaimcp/oauth`: OAuth 2.1 authorization server for MCP (RFC 9728, 8414, 7591, PKCE S256, RFC 8707, refresh rotation, RFC 7009),

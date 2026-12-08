@@ -17,7 +17,7 @@
 GitHub Release에서 받습니다(npm 계정 불필요).
 
 ```sh
-npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.0/hkaimcp-0.2.0.tgz
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.1/hkaimcp-0.2.1.tgz
 ```
 
 새 버전은 [Releases](https://github.com/tkfka1/hkaimcp/releases)에서 주소의 버전만 바꿔 받습니다.
@@ -53,7 +53,8 @@ const oauth = createOAuthServer({
 });
 
 // 1. OAuth 경로(/.well-known/*, /register, /authorize, /token, /revoke)
-app.use('*', async (c, next) => (await oauth.handle(c.req.raw)) ?? next());
+//    clientAddress를 주면 IP별 횟수 제한이 걸립니다(MCP SDK 기본값과 같음). 프록시 뒤라면 프록시가 넣는 헤더에서 읽으세요.
+app.use('*', async (c, next) => (await oauth.handle(c.req.raw, { clientAddress })) ?? next());
 
 // 2. MCP: 토큰 확인, 없으면 클라이언트가 OAuth를 시작하도록 401
 const access = await oauth.authenticate(request.headers.get('authorization'));
@@ -70,6 +71,8 @@ const redirectTo = await oauth.approve(requestId, { subject: userId, scopes: ['r
 - 코드 재사용, 다른 클라이언트의 코드·refresh token, 동시 refresh 중 하나만 성공 — 모두 테스트로 확인합니다.
 - 승인 화면에 CSP `form-action`을 걸지 마세요. 브라우저가 승인 뒤 에이전트로 가는 redirect에도 적용해 막습니다.
 - `oauth.grants(subject)`, `oauth.revokeGrant(subject, id)`로 연결된 앱을 보여 주고 끊습니다.
+- 횟수 제한: 등록 시간당 20회, authorize 15분당 100회, token·revoke 15분당 50회(IP별). 넘으면 `429`와 `Retry-After`.
+  `rateLimits`로 바꾸거나 `false`로 끕니다. 메모리에 세므로 프로세스마다 따로이고 재시작하면 초기화됩니다.
 
 ### 알림 보내기
 

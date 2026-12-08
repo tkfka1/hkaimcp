@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { detectClient } from '../providers/index.ts';
+import { createRateLimiter, defaultRateLimits, type Limit, type LimitedEndpoint } from './rate-limit.ts';
 import { isValidRedirectUri, redirectKind, redirectLabel } from './redirect.ts';
 import type { Grant, OAuthClient, OAuthStore, PendingAuthorization } from './store.ts';
 import { bearerToken, constantTimeEqual, generateToken, hashToken, isToken, pkceChallenge } from './tokens.ts';
@@ -23,6 +24,12 @@ export interface OAuthServerOptions {
   blockedRedirectOrigins?: string[];
   accessTokenTtlSec?: number;
   refreshTokenTtlSec?: number;
+  /**
+   * Per-address limits for /register, /authorize, /token and /revoke. Default: the MCP SDK's
+   * (20 registrations an hour, 100 authorizations / 50 token and revoke calls per 15 minutes).
+   * Applies only when `handle` is given a `clientAddress`. `false` turns limits off.
+   */
+  rateLimits?: false | Partial<Record<LimitedEndpoint, Limit | false>>;
   /** Unix seconds; for tests. */
   now?: () => number;
 }
@@ -121,6 +128,14 @@ export function createOAuthServer(options: OAuthServerOptions) {
   const accessTtl = options.accessTokenTtlSec ?? 3600;
   const refreshTtl = options.refreshTokenTtlSec ?? 30 * 24 * 3600;
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
+  const limiter =
+    options.rateLimits === false ? undefined : createRateLimiter({ ...defaultRateLimits, ...options.rateLimits }, () => now() * 1000);
+  const limited: Record<string, LimitedEndpoint> = {
+    '/register': 'register',
+    '/authorize': 'authorize',
+    '/token': 'token',
+    '/revoke': 'revoke',
+  };
   const consentUrl = new URL(options.consentUrl, origin);
   const blocked = [origin, consentUrl.origin, ...(options.blockedRedirectOrigins ?? [])];
   const resourceMetadataUrl = `${origin}/.well-known/oauth-protected-resource${resourcePath === '/' ? '' : resourcePath}`;
@@ -408,12 +423,22 @@ export function createOAuthServer(options: OAuthServerOptions) {
     /** Paths `handle` answers; route these to it. */
     paths: Object.keys(routes),
 
-    /** Answer an OAuth request, or return `undefined` if the path is not an OAuth endpoint. */
-    async handle(request: Request): Promise<Response | undefined> {
+    /**
+     * Answer an OAuth request, or return `undefined` if the path is not an OAuth endpoint.
+     * Pass the caller's address (from the socket, or a header your trusted proxy sets) to apply rate limits.
+     */
+    async handle(request: Request, info: { clientAddress?: string } = {}): Promise<Response | undefined> {
       const url = new URL(request.url);
       const route = routes[url.pathname];
       if (!route) return undefined;
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      const endpoint = limited[url.pathname];
+      const wait = endpoint && info.clientAddress ? limiter?.hit(endpoint, info.clientAddress) : undefined;
+      if (wait !== undefined) {
+        return json({ error: 'too_many_requests', error_description: 'Too many requests; try again later' }, 429, {
+          'Retry-After': String(wait),
+        });
+      }
       try {
         return await route(request);
       } catch (error) {

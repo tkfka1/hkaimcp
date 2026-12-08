@@ -1,3 +1,4 @@
+export { createRateLimiter, defaultRateLimits, type Limit, type LimitedEndpoint } from './rate-limit.ts';
 export { isValidRedirectUri, type RedirectKind, redirectKind, redirectLabel } from './redirect.ts';
 export {
   type AccessInfo,

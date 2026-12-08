@@ -471,3 +471,65 @@ async function registered(ctx: { base: string }, uris: string[]): Promise<{ clie
   assert.equal(response.status, 201);
   return response.json();
 }
+
+describe('OAuth rate limits', () => {
+  const register = (oauth: OAuthServer, clientAddress?: string) =>
+    oauth.handle(
+      new Request('https://m.example.com/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: ['https://a.example.com/cb'] }),
+      }),
+      clientAddress === undefined ? {} : { clientAddress },
+    );
+  const make = (rateLimits?: Parameters<typeof createOAuthServer>[0]['rateLimits']) => {
+    let clock = 1_765_000_000;
+    const oauth = createOAuthServer({
+      issuer: 'https://m.example.com',
+      resource: 'https://m.example.com/mcp',
+      consentUrl: '/consent',
+      scopes: { read: 'r' },
+      store: memoryStore(),
+      now: () => clock,
+      ...(rateLimits !== undefined && { rateLimits }),
+    });
+    const tick = (seconds: number) => {
+      clock += seconds;
+    };
+    return { oauth, tick };
+  };
+
+  it('uses the MCP SDK defaults: 20 registrations an hour per address', async () => {
+    const { oauth, tick } = make();
+    for (let i = 0; i < 20; i++) assert.equal((await register(oauth, '203.0.113.1'))?.status, 201);
+    const blocked = await register(oauth, '203.0.113.1');
+    assert.equal(blocked?.status, 429);
+    assert.ok(blocked);
+    assert.equal((await blocked.json()).error, 'too_many_requests');
+    assert.equal(blocked.headers.get('retry-after'), '3600');
+    assert.equal((await register(oauth, '203.0.113.2'))?.status, 201, 'other addresses are not affected');
+    tick(3600);
+    assert.equal((await register(oauth, '203.0.113.1'))?.status, 201, 'the window resets');
+  });
+
+  it('counts each endpoint separately and can be tuned or turned off', async () => {
+    const { oauth } = make({ register: { windowMs: 60_000, max: 1 }, token: false });
+    assert.equal((await register(oauth, 'a'))?.status, 201);
+    assert.equal((await register(oauth, 'a'))?.status, 429);
+    const token = () =>
+      oauth.handle(new Request('https://m.example.com/token', { method: 'POST', body: 'grant_type=x' }), { clientAddress: 'a' });
+    for (let i = 0; i < 60; i++) assert.notEqual((await token())?.status, 429, 'token limit is off');
+    const metadata = await oauth.handle(new Request('https://m.example.com/.well-known/oauth-authorization-server'), {
+      clientAddress: 'a',
+    });
+    assert.equal(metadata?.status, 200, 'metadata is never limited');
+
+    const off = make(false).oauth;
+    for (let i = 0; i < 25; i++) assert.equal((await register(off, 'a'))?.status, 201);
+  });
+
+  it('does not limit when no client address is given', async () => {
+    const { oauth } = make({ register: { windowMs: 60_000, max: 1 } });
+    for (let i = 0; i < 3; i++) assert.equal((await register(oauth))?.status, 201);
+  });
+});

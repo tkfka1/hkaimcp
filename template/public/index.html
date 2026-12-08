@@ -1,0 +1,154 @@
+<!doctype html>
+<!-- Web screen for the owner. hkaiservice v0.4.3 shell (sidebar | main), no build step. Logic lives in app.js. -->
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>MCP 서비스</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/tkfka1/hkaiservice@v0.4.3/dist/hkaiservice.css">
+  <script src="https://cdn.jsdelivr.net/gh/tkfka1/hkaiservice@v0.4.3/dist/hk.js" defer></script>
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+<!-- hk:icons:start -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 20h18M7 16v-5M12 16V7M17 16v-8"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V13M12 16.5v.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
+  <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="m21 11.5-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></symbol>
+  <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
+  <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 18l-6-6 6-6"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5M8 9h8M8 13h4"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+  <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13v1M15 13v1M9 17h6"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 14 4-4"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="m21 16-5-5-9 9"/></symbol>
+  <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/></symbol>
+</svg>
+<!-- hk:icons:end -->
+
+<div class="hk-shell" data-hk-shell>
+  <a class="hk-skip-link" href="#main">본문으로 건너뛰기</a>
+
+  <div class="hk-sidebar" id="hk-sidebar" data-hk-drawer-label="메뉴">
+    <div class="hk-sidebar__header">
+      <a class="hk-sidebar__brand" href="#notes"><span class="hk-sidebar__mark" aria-hidden="true">hk</span><span data-service-name>MCP 서비스</span></a>
+      <button class="hk-btn hk-btn--icon" type="button" data-hk-action="nav-close" aria-label="메뉴 닫기">
+        <svg class="hk-icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <nav class="hk-sidebar__body" aria-label="주 메뉴">
+      <ul class="hk-nav">
+        <li><a class="hk-nav__item" href="#notes" data-view-link="notes"><svg class="hk-icon" aria-hidden="true"><use href="#i-note"/></svg><span class="hk-nav__text">메모</span></a></li>
+        <li><a class="hk-nav__item" href="#connections" data-view-link="connections"><svg class="hk-icon" aria-hidden="true"><use href="#i-bot"/></svg><span class="hk-nav__text">에이전트 연결</span></a></li>
+      </ul>
+    </nav>
+    <div class="hk-sidebar__footer">
+      <button class="hk-nav__item" type="button" data-hk-action="theme-toggle" aria-pressed="false">
+        <svg class="hk-icon" aria-hidden="true"><use href="#i-moon"/></svg><span class="hk-nav__text">다크 모드</span>
+      </button>
+      <form method="post" action="/logout"><button class="hk-nav__item" type="submit"><svg class="hk-icon" aria-hidden="true"><use href="#i-arrow-left"/></svg><span class="hk-nav__text">로그아웃</span></button></form>
+    </div>
+  </div>
+  <div class="hk-scrim" aria-hidden="true"></div>
+
+  <main class="hk-main" id="main">
+    <header class="hk-main__header">
+      <button class="hk-btn hk-btn--icon" type="button" data-hk-action="nav-toggle" aria-controls="hk-sidebar" aria-expanded="true"
+              data-hk-label-open="메뉴 접기" data-hk-label-closed="메뉴 열기" aria-label="메뉴" data-hk-tooltip>
+        <svg class="hk-icon" aria-hidden="true"><use href="#i-menu"/></svg>
+      </button>
+      <span class="hk-main__title" data-title>메모</span>
+    </header>
+    <div class="hk-main__body">
+      <div class="hk-content">
+
+        <section data-view="notes" class="hk-stack">
+          <div class="hk-page-header">
+            <div class="hk-page-header__text">
+              <h1>메모</h1>
+              <p class="hk-page-header__desc">예시 데이터입니다. 메모를 추가하면 연결된 에이전트에게 알림이 갑니다. 이 부분을 내 서비스의 기능으로 바꾸세요.</p>
+            </div>
+          </div>
+          <form class="hk-panel hk-stack" data-form="note">
+            <div class="hk-field"><label class="hk-label" for="note-title">제목</label><input class="hk-input" id="note-title" name="title" maxlength="200" required></div>
+            <div class="hk-field"><label class="hk-label" for="note-body">내용 <span class="hk-label__optional">선택</span></label><textarea class="hk-textarea" id="note-body" name="body" rows="3"></textarea></div>
+            <div class="hk-actions"><button class="hk-btn hk-btn--primary" type="submit">추가</button></div>
+          </form>
+          <ul class="hk-list hk-panel hk-panel--flush" data-list="notes"></ul>
+        </section>
+
+        <section data-view="connections" class="hk-stack" hidden>
+          <div class="hk-page-header">
+            <div class="hk-page-header__text">
+              <h1>에이전트 연결</h1>
+              <p class="hk-page-header__desc">Grok Bot, OpenAI dots, Meta Muse, Paseo, Codex, Claude Code에서 이 서비스를 MCP로 씁니다.</p>
+            </div>
+          </div>
+
+          <section class="hk-panel hk-stack" aria-labelledby="h-url">
+            <div class="hk-panel__header"><h2 class="hk-panel__title" id="h-url">MCP 주소</h2></div>
+<p class="hk-panel__desc">OAuth를 지원하는 앱(Grok Bot, ChatGPT, Muse, Claude)에는 이 주소만 넣으면 승인 화면이 열립니다.</p>
+            <div class="hk-cluster"><code class="hk-code" data-mcp-url></code><button class="hk-btn hk-btn--sm" type="button" data-copy="mcp-url">복사</button></div>
+          </section>
+
+          <section class="hk-panel hk-stack" aria-labelledby="h-keys">
+            <div class="hk-panel__header"><h2 class="hk-panel__title" id="h-keys">연결 키</h2></div>
+<p class="hk-panel__desc">OAuth 대신 고정 키를 쓰는 도구(Codex CLI, Claude Code, Paseo)용입니다. 키는 만들 때 한 번만 보입니다.</p>
+            <form class="hk-cluster" data-form="key"><label class="hk-visually-hidden" for="key-name">키 이름</label><input class="hk-input" id="key-name" name="name" placeholder="예: 내 노트북 Codex" maxlength="60"><button class="hk-btn" type="submit">키 만들기</button></form>
+            <div data-new-key hidden class="hk-banner hk-banner--success"><div class="hk-banner__body"><div class="hk-banner__title">새 키</div><code class="hk-code" data-key-value style="word-break:break-all"></code><pre class="hk-code" data-key-usage style="white-space:pre-wrap;word-break:break-all"></pre></div></div>
+            <ul class="hk-list" data-list="keys"></ul>
+          </section>
+
+          <section class="hk-panel hk-stack" aria-labelledby="h-grants">
+            <div class="hk-panel__header"><h2 class="hk-panel__title" id="h-grants">승인한 앱</h2></div>
+<p class="hk-panel__desc">OAuth로 연결된 앱입니다. 연결을 끊으면 바로 접속할 수 없습니다.</p>
+            <ul class="hk-list" data-list="grants"></ul>
+          </section>
+
+          <section class="hk-panel hk-stack" aria-labelledby="h-notify">
+            <div class="hk-panel__header"><h2 class="hk-panel__title" id="h-notify">알림</h2></div>
+<p class="hk-panel__desc">새 메모를 에이전트에게 바로 알립니다. 보통은 연결된 에이전트가 MCP 도구로 직접 설정합니다. OpenAI dots는 MCP events로 스스로 구독하고, Meta Muse는 예약 작업이 <code>list_unread_activity</code>를 부릅니다.</p>
+            <ul class="hk-list" data-list="targets"></ul>
+            <form class="hk-stack" data-form="webhook">
+              <div class="hk-field"><label class="hk-label" for="wh-provider">받는 곳</label>
+                <div class="hk-select"><select id="wh-provider" name="provider"><option value="grok">Grok Bot 루틴</option><option value="paseo">Paseo Hub</option><option value="bearer">Bearer 웹훅</option><option value="discord">Discord</option></select></div></div>
+              <div class="hk-field"><label class="hk-label" for="wh-url">주소</label><input class="hk-input" id="wh-url" name="url" type="url" required placeholder="https://"></div>
+              <div class="hk-field" data-secret-field><label class="hk-label" for="wh-secret">Bearer 키</label><input class="hk-input" id="wh-secret" name="secret" autocomplete="off"></div>
+              <div class="hk-actions"><button class="hk-btn" type="submit">저장하고 테스트</button></div>
+            </form>
+            <div data-grok-result hidden class="hk-banner hk-banner--info"><div class="hk-banner__body"><div class="hk-banner__title">Grok 루틴에 넣을 서명 키</div><p>루틴의 set_sender_secret에 넣은 뒤 테스트를 누르세요.</p><code class="hk-code" data-grok-secret style="word-break:break-all"></code><div class="hk-actions"><button class="hk-btn hk-btn--sm hk-btn--primary" type="button" data-grok-test>테스트</button></div></div></div>
+            <ul class="hk-list" data-list="failures"></ul>
+          </section>
+        </section>
+
+      </div>
+    </div>
+  </main>
+</div>
+<div class="hk-toast-region" aria-live="polite" data-toasts></div>
+</body>
+</html>

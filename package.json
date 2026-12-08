@@ -1,0 +1,25 @@
+{
+  "name": "hkaimcp-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/hkaimcp",
+    "template"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "npm run build -w hkaimcp",
+    "lint": "biome ci . && npm run lint -w my-mcp-service",
+    "format": "biome format --write . && cd template && biome format --write .",
+    "test": "npm test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "check": "npm run lint && npm run build && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^24.12.0",
+    "typescript": "^6.0.3"
+  }
+}

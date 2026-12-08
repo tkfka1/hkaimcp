@@ -1,0 +1,73 @@
+{
+  "name": "hkaimcp",
+  "version": "0.2.0",
+  "description": "Connect an MCP server to Grok Bot, Paseo Hub, OpenAI dots, Meta Muse and webhooks: OAuth 2.1 for MCP, signed delivery, SSRF guard, MCP events.",
+  "license": "MIT",
+  "author": "hankyo (https://github.com/tkfka1)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tkfka1/hkaimcp.git",
+    "directory": "packages/hkaimcp"
+  },
+  "homepage": "https://github.com/tkfka1/hkaimcp#readme",
+  "bugs": {
+    "url": "https://github.com/tkfka1/hkaimcp/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "webhooks",
+    "grok",
+    "paseo",
+    "mcp-events",
+    "standard-webhooks",
+    "oauth",
+    "ai-agents"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./webhooks": {
+      "types": "./dist/webhooks/index.d.ts",
+      "default": "./dist/webhooks/index.js"
+    },
+    "./signing": {
+      "types": "./dist/signing/index.d.ts",
+      "default": "./dist/signing/index.js"
+    },
+    "./providers": {
+      "types": "./dist/providers/index.d.ts",
+      "default": "./dist/providers/index.js"
+    },
+    "./events": {
+      "types": "./dist/events/index.d.ts",
+      "default": "./dist/events/index.js"
+    },
+    "./oauth": {
+      "types": "./dist/oauth/index.d.ts",
+      "default": "./dist/oauth/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}

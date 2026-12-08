@@ -1,0 +1,156 @@
+# hkaimcp
+
+내 MCP 서비스를 **Grok Bot, Paseo Hub, OpenAI dots, Meta Muse**와 웹훅에 연결하는 도구 모음입니다.
+**MCP용 OAuth 2.1 인가 서버**, 서명된 알림 전송, SSRF 방어, MCP events(`events/subscribe`)를 한곳에 모았습니다.
+
+바로 돌아가는 서비스로 시작하려면 템플릿을 쓰세요: `npx degit tkfka1/hkaimcp/template my-service`
+
+[kongroo-dot](https://kongroo-dot.hkyo.kr), hkwallet, [등용문](https://github.com/tkfka1/deungyongmun)이
+각자 만들던 연결 코드를 떼어 낸 것입니다. 서명은 kongroo-dot의 실제 구현과 바이트 단위로 같은지 테스트합니다(hkwallet은 이제 이 패키지를 씁니다).
+
+- **런타임 의존성 없음.** Node.js 22.13 이상의 `node:crypto`, `node:net`, `node:http(s)`만 씁니다.
+- **MCP SDK를 감싸지 않습니다.** 공식 `@modelcontextprotocol/sdk`는 그대로 쓰고, 필요한 함수만 가져다 붙입니다.
+- **HTTP 프레임워크와 무관합니다.** Hono, Express, 직접 만든 서버 어디서나 씁니다.
+
+## 설치
+
+```sh
+npm i hkaimcp
+```
+
+## 공급자
+
+| 공급자                                                                | `id`         | 방식       | 비밀 키를 만드는 쪽                                                | 서명                                                             |
+| --------------------------------------------------------------------- | ------------ | ---------- | ------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| [Grok Bot](https://docs.grok.com/grok-bot/routine-triggers)           | `grok`       | 웹훅       | 서비스 (`generateSecret`) → 봇이 루틴의 `set_sender_secret`에 저장 | `X-Grokbot-Signature: t=<초>,v1=<hex>`                           |
+| [Paseo Hub](https://paseo.sh/docs/hub/triggers/webhooks)              | `paseo`      | 웹훅       | Hub가 발급                                                         | `Authorization: Bearer <키>`                                     |
+| Bearer 웹훅                                                           | `bearer`     | 웹훅       | 받는 쪽                                                            | `Authorization: Bearer <키>`                                     |
+| Discord                                                               | `discord`    | 웹훅       | 받는 쪽 (URL이 곧 키)                                              | 없음                                                             |
+| [OpenAI dots](https://developers.openai.com/plugins/build/mcp-events) | `mcp-events` | MCP events | 클라이언트가 `events/subscribe`로 전달                             | [Standard Webhooks](https://www.standardwebhooks.com) (`whsec_`) |
+| Meta Muse                                                             | `muse`       | 폴링       | —                                                                  | 커스텀 커넥터의 예약 작업이 MCP 도구를 부름                      |
+
+## 사용법
+
+### OAuth 2.1 (Grok Bot, ChatGPT, Muse, Claude가 MCP 주소만으로 연결)
+
+MCP 인증 규격을 따르는 인가 서버입니다. RFC 9728 리소스 메타데이터, RFC 8414 서버 메타데이터, RFC 7591 동적 등록,
+PKCE(S256만), RFC 8707 resource, refresh token 회전, RFC 7009 폐기. Web 표준 `Request`→`Response`라 Hono, Express,
+`node:http` 어디서나 씁니다. 공식 MCP SDK의 OAuth 클라이언트로 처음부터 끝까지 테스트합니다.
+
+```ts
+import { createOAuthServer, sqliteStore } from 'hkaimcp/oauth';
+
+const oauth = createOAuthServer({
+  issuer: 'https://notes.example.com',
+  resource: 'https://notes.example.com/mcp',
+  consentUrl: 'https://notes.example.com/oauth/consent', // 내 승인 화면
+  scopes: { read: '메모를 읽습니다', write: '메모를 바꿉니다' },
+  store: sqliteStore(db), // node:sqlite. 다른 DB는 OAuthStore를 구현
+});
+
+// 1. OAuth 경로(/.well-known/*, /register, /authorize, /token, /revoke)
+app.use('*', async (c, next) => (await oauth.handle(c.req.raw)) ?? next());
+
+// 2. MCP: 토큰 확인, 없으면 클라이언트가 OAuth를 시작하도록 401
+const access = await oauth.authenticate(request.headers.get('authorization'));
+if (!access) return oauth.unauthorized();
+access.scopes; // ['read'] 등. 권한 밖 도구는 등록하지 않으면 보이지 않습니다
+
+// 3. 승인 화면 (로그인한 사람만, 같은 Origin POST만)
+const view = await oauth.pending(requestId); // 앱 이름, 돌아갈 곳, 요청한 권한, Grok Bot 여부
+const redirectTo = await oauth.approve(requestId, { subject: userId, scopes: ['read'] }); // 또는 oauth.deny(requestId)
+```
+
+- 토큰, 코드, client secret은 SHA-256 해시로만 저장합니다. 접두사(`hkm_at_…`)는 `tokenPrefix`로 바꿉니다.
+- redirect URI는 HTTPS, 루프백 HTTP(CLI), 앱 스킴(`cursor://`)만 받고 내 origin은 막습니다.
+- 코드 재사용, 다른 클라이언트의 코드·refresh token, 동시 refresh 중 하나만 성공 — 모두 테스트로 확인합니다.
+- 승인 화면에 CSP `form-action`을 걸지 마세요. 브라우저가 승인 뒤 에이전트로 가는 redirect에도 적용해 막습니다.
+- `oauth.grants(subject)`, `oauth.revokeGrant(subject, id)`로 연결된 앱을 보여 주고 끊습니다.
+
+### 알림 보내기
+
+```ts
+import { grok, postWebhook, deliveryOutcome, retryDelay } from 'hkaimcp';
+
+// 연결할 때 한 번: 키를 만들어 저장하고, 봇에게 넘깁니다.
+const secret = grok.generateSecret!();
+
+// 알림마다
+const { body, headers } = grok.request({ id: 'grok:bot_1', secret }, { id: eventId, payload: { id: eventId, type: 'dm' } });
+let status = 0;
+try {
+  status = (await postWebhook(routineUrl, body, headers)).status;
+} catch {
+  // 주소가 막혔거나(blocked_address), 시간이 초과됐거나(timeout), 네트워크 오류
+}
+const outcome = deliveryOutcome(status, attempts); // 'delivered' | 'retry' | 'failed'
+if (outcome === 'retry') scheduleAt(Date.now() + retryDelay(attempts));
+```
+
+`postWebhook`은 다음을 막습니다.
+
+- `public` 정책(기본): HTTPS, 포트 없는 공개 호스트명만 받습니다. DNS 응답 중 **하나라도** 사설·루프백·링크 로컬·클라우드 메타데이터 주소면 거절합니다.
+- 확인한 IP로만 연결해서 확인과 연결 사이에 DNS가 바뀌어도(DNS rebinding) 안전합니다.
+- 8초 제한시간, 응답 4KB 상한.
+- 내 컴퓨터에서 도는 앱은 `{ policy: 'local' }`을 씁니다. 사설망(NAS, Tailscale)과 사설망 안의 HTTP를 허용하고, 루프백과 메타데이터는 계속 막습니다.
+
+### MCP events (OpenAI dots)
+
+```ts
+import { listEvents, parseSubscribeParams, subscriptionId, verifyCallback, refreshBefore, mcpEvents, VERIFICATION_FAILED } from 'hkaimcp';
+
+const events = [{ name: 'dm.created', description: 'A DM was sent to this bot.', payloadSchema: { type: 'object' } }];
+
+// events/list
+listEvents(events);
+
+// events/subscribe
+const sub = parseSubscribeParams(params, { names: events.map((e) => e.name) });
+const id = subscriptionId(botId, sub.url, sub.name);
+await verifyCallback({ id, url: sub.url, secret: sub.secret }); // 실패하면 JSON-RPC VERIFICATION_FAILED(-32015)로 돌려줍니다
+save({ id, url: sub.url, secret: sub.secret, expiresAt: refreshBefore(sub.ttlMs) });
+
+// 이벤트가 생기면
+const { body, headers } = mcpEvents.request({ id, secret }, { id: eventId, payload });
+```
+
+### 받는 쪽 검증
+
+```ts
+import { verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp/signing';
+
+verifyGrokWebhook(req.headers['x-grokbot-signature'], rawBody, secret);
+verifyStandardWebhook({ headers: req.headers, body: rawBody, secret: 'whsec_...' });
+```
+
+## 하위 경로
+
+| 경로                | 내용                                                                                   |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| `hkaimcp/webhooks`  | `postWebhook`, `parseCallbackUrl`, `isAllowedAddress`, `deliveryOutcome`, `retryDelay` |
+| `hkaimcp/signing`   | Grok 서명, Standard Webhooks 서명·검증, 키 만들기                                      |
+| `hkaimcp/providers` | 공급자 정의, `getProvider`, `detectClient`(OAuth redirect로 Grok Bot 판별)             |
+| `hkaimcp/events`    | MCP events 서버 쪽 도우미                                                              |
+
+오류는 모두 `HkaimcpError`이고 `code`로 구분합니다: `invalid_url`, `insecure_url`, `blocked_address`, `unresolvable`,
+`invalid_secret`, `response_too_large`, `challenge_failed`, `timeout`.
+
+## 앞으로
+
+[로드맵](https://github.com/tkfka1/hkaimcp/blob/main/docs/roadmap.md)
+
+## 개발
+
+저장소 루트에서:
+
+```sh
+npm ci
+npm run check   # lint, build, typecheck, test (라이브러리 + 템플릿)
+```
+
+`test/compat.test.ts`는 `HKAIMCP_KONGROO`에 kongroo-dot 체크아웃 경로를 주면 그 구현과 서명을 비교합니다
+없으면 건너뜁니다.
+
+## 라이선스
+
+MIT

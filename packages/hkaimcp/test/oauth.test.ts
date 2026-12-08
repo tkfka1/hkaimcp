@@ -1,0 +1,473 @@
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
+import { after, before, describe, it } from 'node:test';
+import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { createOAuthServer, memoryStore, type OAuthServer, type OAuthStore, pkceChallenge, sqliteStore } from '../src/oauth/index.ts';
+
+const callback = 'http://127.0.0.1:47123/callback';
+
+/** What an MCP client (Claude, Codex, Grok…) does, through the official SDK. */
+class Agent implements OAuthClientProvider {
+  redirectUrl = callback;
+  authorizationUrl?: URL;
+  #client?: OAuthClientInformationMixed;
+  #tokens?: OAuthTokens;
+  #verifier = '';
+  readonly clientMetadata: OAuthClientMetadata;
+  constructor(clientMetadata: OAuthClientMetadata) {
+    this.clientMetadata = clientMetadata;
+  }
+  clientInformation = () => this.#client;
+  saveClientInformation(info: OAuthClientInformationMixed) {
+    this.#client = info;
+  }
+  tokens = () => this.#tokens;
+  saveTokens(tokens: OAuthTokens) {
+    this.#tokens = tokens;
+  }
+  redirectToAuthorization(url: URL) {
+    this.authorizationUrl = url;
+  }
+  saveCodeVerifier(verifier: string) {
+    this.#verifier = verifier;
+  }
+  codeVerifier = () => this.#verifier;
+}
+
+const metadata = (method: string): OAuthClientMetadata => ({
+  client_name: 'Test Agent',
+  redirect_uris: [callback],
+  grant_types: ['authorization_code', 'refresh_token'],
+  response_types: ['code'],
+  token_endpoint_auth_method: method,
+});
+
+function harness(makeStore: () => OAuthStore) {
+  let clock = 1_765_000_000;
+  let server: Server;
+  let base = '';
+  let oauth: OAuthServer;
+  const ctx = {
+    get base() {
+      return base;
+    },
+    get oauth() {
+      return oauth;
+    },
+    tick(seconds: number) {
+      clock += seconds;
+    },
+  };
+  before(async () => {
+    server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      const request = new Request(new URL(req.url ?? '/', base), {
+        method: req.method ?? 'GET',
+        headers: req.headers as Record<string, string>,
+        ...(chunks.length && { body: Buffer.concat(chunks) }),
+      });
+      const response = await respond(request).catch((error) => new Response(String(error), { status: 500 }));
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    });
+    const respond = async (request: Request) =>
+      (await oauth.handle(request)) ??
+      (new URL(request.url).pathname === '/mcp'
+        ? (await oauth.authenticate(request.headers.get('authorization')))
+          ? new Response('{}')
+          : oauth.unauthorized(Boolean(request.headers.get('authorization')))
+        : new Response('not found', { status: 404 }));
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    oauth = createOAuthServer({
+      issuer: base,
+      resource: `${base}/mcp`,
+      consentUrl: 'https://app.example.com/oauth/consent',
+      scopes: { read: 'Read notes', write: 'Change notes' },
+      store: makeStore(),
+      resourceName: 'Test',
+      now: () => clock,
+    });
+  });
+  after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  return ctx;
+}
+
+/** Run the SDK flow up to the consent page and return the pending request id. */
+async function startFlow(ctx: { base: string }, agent: Agent, scope?: string) {
+  assert.equal(await auth(agent, { serverUrl: `${ctx.base}/mcp`, ...(scope && { scope }) }), 'REDIRECT');
+  const response = await fetch(agent.authorizationUrl as URL, { redirect: 'manual' });
+  assert.equal(response.status, 303);
+  const consent = new URL(response.headers.get('location') ?? '');
+  assert.equal(consent.origin + consent.pathname, 'https://app.example.com/oauth/consent');
+  return consent.searchParams.get('request') ?? '';
+}
+
+for (const [name, makeStore] of [
+  ['memory store', memoryStore],
+  ['sqlite store', () => sqliteStore(new DatabaseSync(':memory:'))],
+] as const) {
+  describe(`OAuth with the MCP SDK client (${name})`, () => {
+    const ctx = harness(makeStore);
+
+    for (const method of ['client_secret_post', 'client_secret_basic', 'none']) {
+      it(`registers, authorizes, exchanges and refreshes (${method})`, async () => {
+        const agent = new Agent(metadata(method));
+        const id = await startFlow(ctx, agent);
+        const view = await ctx.oauth.pending(id);
+        assert.equal(view?.clientName, 'Test Agent');
+        assert.equal(view?.redirectLabel, 'local app');
+        assert.deepEqual(
+          view?.scopes.map((s) => s.name),
+          ['read', 'write'],
+        );
+
+        const redirect = new URL((await ctx.oauth.approve(id, { subject: 'owner', scopes: ['read'], extra: { bot: 'b1' } })) ?? '');
+        assert.equal(redirect.searchParams.get('iss'), ctx.base);
+        assert.equal(
+          await auth(agent, { serverUrl: `${ctx.base}/mcp`, authorizationCode: redirect.searchParams.get('code') ?? '' }),
+          'AUTHORIZED',
+        );
+
+        const first = agent.tokens() as OAuthTokens;
+        assert.equal(first.scope, 'read');
+        assert.match(first.access_token, /^hkm_at_/);
+        const info = await ctx.oauth.authenticate(`Bearer ${first.access_token}`);
+        assert.deepEqual([info?.subject, info?.scopes, info?.extra], ['owner', ['read'], { bot: 'b1' }]);
+        assert.equal((await fetch(`${ctx.base}/mcp`, { headers: { Authorization: `Bearer ${first.access_token}` } })).status, 200);
+
+        // auth() with stored tokens refreshes them; the old pair stops working.
+        assert.equal(await auth(agent, { serverUrl: `${ctx.base}/mcp` }), 'AUTHORIZED');
+        const second = agent.tokens() as OAuthTokens;
+        assert.notEqual(second.access_token, first.access_token);
+        assert.equal(await ctx.oauth.authenticate(`Bearer ${first.access_token}`), undefined);
+        assert.ok(await ctx.oauth.authenticate(`Bearer ${second.access_token}`));
+        const reuse = await postForm(`${ctx.base}/token`, {
+          grant_type: 'refresh_token',
+          refresh_token: first.refresh_token ?? '',
+          ...clientAuth(agent),
+        });
+        assert.equal(reuse.status, 400);
+        assert.equal((await reuse.json()).error, 'invalid_grant');
+      });
+    }
+
+    it('rejects a second concurrent refresh with the same token', async () => {
+      const agent = new Agent(metadata('none'));
+      const tokens = await authorize(ctx, agent);
+      const body = { grant_type: 'refresh_token', refresh_token: tokens.refresh_token ?? '', client_id: clientId(agent) };
+      const results = await Promise.all([postForm(`${ctx.base}/token`, body), postForm(`${ctx.base}/token`, body)]);
+      assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
+    });
+
+    it('expires access tokens and lets the owner list and revoke grants', async () => {
+      const agent = new Agent(metadata('none'));
+      const tokens = await authorize(ctx, agent);
+      const grants = await ctx.oauth.grants('owner');
+      assert.ok(grants.some((g) => g.clientName === 'Test Agent'));
+      ctx.tick(3601);
+      assert.equal(await ctx.oauth.authenticate(`Bearer ${tokens.access_token}`), undefined);
+      const fresh = await refresh(ctx, agent, tokens);
+      const grant = (await ctx.oauth.grants('owner')).find((g) => g.clientId === clientId(agent));
+      assert.ok(grant);
+      assert.equal(await ctx.oauth.revokeGrant('someone-else', grant.id), false);
+      assert.equal(await ctx.oauth.revokeGrant('owner', grant.id), true);
+      assert.equal(await ctx.oauth.authenticate(`Bearer ${fresh.access_token}`), undefined);
+    });
+
+    it('refuses a refresh token presented by another client', async () => {
+      const agent = new Agent(metadata('none'));
+      const thief = new Agent(metadata('none'));
+      const tokens = await authorize(ctx, agent);
+      await authorize(ctx, thief);
+      const stolen = await postForm(`${ctx.base}/token`, {
+        grant_type: 'refresh_token',
+        refresh_token: tokens.refresh_token ?? '',
+        client_id: clientId(thief),
+      });
+      assert.equal(stolen.status, 400);
+      assert.equal((await stolen.json()).error, 'invalid_grant');
+      assert.ok(await ctx.oauth.authenticate(`Bearer ${tokens.access_token}`), 'the owner keeps its tokens');
+    });
+
+    it('revokes through RFC 7009, only for the owning client', async () => {
+      const agent = new Agent(metadata('none'));
+      const other = new Agent(metadata('none'));
+      const tokens = await authorize(ctx, agent);
+      await authorize(ctx, other);
+      const wrong = await postForm(`${ctx.base}/revoke`, { token: tokens.access_token, client_id: clientId(other) });
+      assert.equal(wrong.status, 200);
+      assert.ok(await ctx.oauth.authenticate(`Bearer ${tokens.access_token}`));
+      assert.equal((await postForm(`${ctx.base}/revoke`, { token: tokens.refresh_token ?? '', client_id: clientId(agent) })).status, 200);
+      assert.equal(await ctx.oauth.authenticate(`Bearer ${tokens.access_token}`), undefined);
+    });
+  });
+}
+
+describe('OAuth with a slow async store', () => {
+  // A network database answers later; both refreshes read the grant before either rotates it.
+  const ctx = harness(() => {
+    const inner = memoryStore();
+    const later = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 20));
+    return { ...inner, findGrantByRefresh: async (hash) => later(await inner.findGrantByRefresh(hash)) };
+  });
+
+  it('lets only one of two concurrent refreshes win', async () => {
+    const agent = new Agent(metadata('none'));
+    const tokens = await authorize(ctx, agent);
+    const body = { grant_type: 'refresh_token', refresh_token: tokens.refresh_token ?? '', client_id: clientId(agent) };
+    const results = await Promise.all([postForm(`${ctx.base}/token`, body), postForm(`${ctx.base}/token`, body)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [200, 400]);
+    const winner = (await results.find((r) => r.status === 200)?.json()) as OAuthTokens;
+    assert.ok(await ctx.oauth.authenticate(`Bearer ${winner.access_token}`), 'the issued token is the stored one');
+  });
+});
+
+describe('OAuth endpoints and abuse cases', () => {
+  const ctx = harness(memoryStore);
+
+  it('serves metadata, CORS and a discoverable 401', async () => {
+    const resource = await (await fetch(`${ctx.base}/.well-known/oauth-protected-resource/mcp`)).json();
+    assert.deepEqual(resource, {
+      resource: `${ctx.base}/mcp`,
+      authorization_servers: [ctx.base],
+      scopes_supported: ['read', 'write'],
+      bearer_methods_supported: ['header'],
+      resource_name: 'Test',
+    });
+    const server = await (await fetch(`${ctx.base}/.well-known/oauth-authorization-server`)).json();
+    assert.deepEqual(server.code_challenge_methods_supported, ['S256']);
+    assert.equal(server.registration_endpoint, `${ctx.base}/register`);
+    const preflight = await fetch(`${ctx.base}/token`, { method: 'OPTIONS' });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+    const denied = await fetch(`${ctx.base}/mcp`);
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers.get('www-authenticate'), `Bearer resource_metadata="${ctx.base}/.well-known/oauth-protected-resource/mcp"`);
+    const invalid = await fetch(`${ctx.base}/mcp`, { headers: { Authorization: 'Bearer hkm_at_nope' } });
+    assert.match(invalid.headers.get('www-authenticate') ?? '', /error="invalid_token"/);
+  });
+
+  it('refuses unsafe client registrations', async () => {
+    const register = (body: unknown) =>
+      fetch(`${ctx.base}/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    for (const uris of [
+      ['http://evil.example.com/cb'],
+      ['javascript:alert(1)'],
+      ['https://user:pw@a.example.com/cb'],
+      ['https://a.example.com/cb#x'],
+      [`${ctx.base}/cb`],
+      ['https://app.example.com/cb'],
+      [],
+      Array(6).fill('https://a.example.com/cb'),
+    ]) {
+      const response = await register({ redirect_uris: uris });
+      assert.equal(response.status, 400, JSON.stringify(uris));
+      assert.equal((await response.json()).error, 'invalid_redirect_uri');
+    }
+    assert.equal((await register({ redirect_uris: [callback], token_endpoint_auth_method: 'private_key_jwt' })).status, 400);
+    assert.equal((await register({ redirect_uris: [callback], grant_types: ['client_credentials'] })).status, 400);
+    assert.equal((await register({ redirect_uris: [callback], scope: 'admin' })).status, 400);
+    assert.equal((await fetch(`${ctx.base}/register`, { method: 'POST', body: 'x'.repeat(13_000) })).status, 400);
+    const ok = await register({ redirect_uris: ['cursor://anysphere.cursor-retrieval/oauth/callback', 'https://cursor.com/cb'] });
+    assert.equal(ok.status, 201);
+    assert.ok((await ok.json()).client_secret.startsWith('hkm_cs_'));
+  });
+
+  it('shows errors itself for a bad client or redirect, and redirects for the rest', async () => {
+    const client = await registered(ctx, ['https://a.example.com/one', 'https://a.example.com/two']);
+    const challenge = pkceChallenge('v'.repeat(43));
+    const authorize = (params: Record<string, string>) =>
+      fetch(`${ctx.base}/authorize?${new URLSearchParams(params)}`, { redirect: 'manual' });
+    const good = {
+      client_id: client.client_id,
+      redirect_uri: 'https://a.example.com/one',
+      response_type: 'code',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state: 's1',
+    };
+    assert.equal((await authorize({ ...good, client_id: crypto.randomUUID() })).status, 400);
+    assert.equal((await authorize({ ...good, redirect_uri: 'https://a.example.com/three' })).status, 400);
+    const { redirect_uri: _, ...noRedirect } = good;
+    assert.equal((await authorize(noRedirect)).status, 400, 'two URIs registered, none given');
+
+    const errorOf = async (params: Record<string, string>) => {
+      const response = await authorize(params);
+      assert.equal(response.status, 302);
+      const url = new URL(response.headers.get('location') ?? '');
+      assert.equal(url.origin + url.pathname, 'https://a.example.com/one');
+      assert.equal(url.searchParams.get('state'), 's1');
+      assert.equal(url.searchParams.get('iss'), ctx.base);
+      return url.searchParams.get('error');
+    };
+    assert.equal(await errorOf({ ...good, response_type: 'token' }), 'unsupported_response_type');
+    assert.equal(await errorOf({ ...good, code_challenge_method: 'plain' }), 'invalid_request');
+    assert.equal(await errorOf({ ...good, code_challenge: 'short' }), 'invalid_request');
+    assert.equal(await errorOf({ ...good, scope: 'read admin' }), 'invalid_scope');
+    assert.equal(await errorOf({ ...good, resource: 'https://other.example.com/mcp' }), 'invalid_target');
+    assert.equal((await authorize({ ...good, resource: `${ctx.base}/mcp`, scope: 'read' })).status, 303);
+  });
+
+  it('checks the code, verifier, client and redirect on exchange', async () => {
+    const client = await registered(ctx, ['https://a.example.com/cb']);
+    const other = await registered(ctx, ['https://a.example.com/cb']); // same redirect: only the client binding can refuse
+    const verifier = 'x'.repeat(64);
+    const begin = async () => {
+      const response = await fetch(
+        `${ctx.base}/authorize?${new URLSearchParams({
+          client_id: client.client_id,
+          response_type: 'code',
+          code_challenge: pkceChallenge(verifier),
+          code_challenge_method: 'S256',
+        })}`,
+        { redirect: 'manual' },
+      );
+      const id = new URL(response.headers.get('location') ?? '').searchParams.get('request') ?? '';
+      const code = new URL((await ctx.oauth.approve(id, { subject: 'owner' })) ?? '').searchParams.get('code') ?? '';
+      return { id, code };
+    };
+    const exchange = (code: string, extra: Record<string, string> = {}) =>
+      postForm(`${ctx.base}/token`, {
+        grant_type: 'authorization_code',
+        code,
+        code_verifier: verifier,
+        client_id: client.client_id,
+        client_secret: client.client_secret,
+        ...extra,
+      });
+    const errorOf = async (response: Response) => [response.status, (await response.json()).error];
+
+    let { id, code } = await begin();
+    assert.equal(await ctx.oauth.approve(id, { subject: 'owner' }), undefined, 'approve twice');
+    assert.deepEqual(await errorOf(await exchange(code, { code_verifier: 'y'.repeat(64) })), [400, 'invalid_grant']);
+    assert.deepEqual(await errorOf(await exchange(code)), [400, 'invalid_grant'], 'a failed attempt still uses up the code');
+
+    ({ code } = await begin());
+    assert.deepEqual(await errorOf(await exchange(code, { client_secret: 'hkm_cs_wrong' })), [401, 'invalid_client']);
+    assert.deepEqual(await errorOf(await exchange(code, { client_id: other.client_id, client_secret: other.client_secret })), [
+      400,
+      'invalid_grant',
+    ]);
+
+    ({ code } = await begin());
+    assert.deepEqual(await errorOf(await exchange(code, { redirect_uri: 'https://a.example.com/other' })), [400, 'invalid_grant']);
+
+    ({ code } = await begin());
+    ctx.tick(301);
+    assert.deepEqual(await errorOf(await exchange(code)), [400, 'invalid_grant'], 'code older than 5 minutes');
+
+    ({ code } = await begin());
+    const ok = await exchange(code, { redirect_uri: 'https://a.example.com/cb', resource: `${ctx.base}/mcp` });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('cache-control'), 'no-store');
+    assert.equal((await ok.json()).scope, 'read write');
+    assert.deepEqual(await errorOf(await exchange(code)), [400, 'invalid_grant'], 'code reuse');
+
+    assert.deepEqual(
+      await errorOf(
+        await postForm(`${ctx.base}/token`, { grant_type: 'password', client_id: client.client_id, client_secret: client.client_secret }),
+      ),
+      [400, 'unsupported_grant_type'],
+    );
+    const asJson = await fetch(`${ctx.base}/token`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(asJson.status, 400);
+  });
+
+  it('denies, narrows scopes, and expires pending requests', async () => {
+    const client = await registered(ctx, ['https://a.example.com/cb']);
+    const begin = async (scope?: string) => {
+      const response = await fetch(
+        `${ctx.base}/authorize?${new URLSearchParams({
+          client_id: client.client_id,
+          response_type: 'code',
+          code_challenge: pkceChallenge('z'.repeat(43)),
+          code_challenge_method: 'S256',
+          state: 'st',
+          ...(scope && { scope }),
+        })}`,
+        { redirect: 'manual' },
+      );
+      return new URL(response.headers.get('location') ?? '').searchParams.get('request') ?? '';
+    };
+    const denied = new URL((await ctx.oauth.deny(await begin())) ?? '');
+    assert.deepEqual([denied.searchParams.get('error'), denied.searchParams.get('state')], ['access_denied', 'st']);
+
+    const id = await begin('read');
+    await assert.rejects(ctx.oauth.approve(id, { subject: 'owner', scopes: ['write'] }), /subset/);
+    await assert.rejects(ctx.oauth.approve(id, { subject: 'owner', scopes: [] }), /subset/);
+
+    const late = await begin();
+    ctx.tick(601);
+    assert.equal(await ctx.oauth.pending(late), undefined);
+    assert.equal(await ctx.oauth.approve(late, { subject: 'owner' }), undefined);
+    assert.equal(await ctx.oauth.pending('not-a-uuid'), undefined);
+  });
+
+  it('marks Grok Bot clients by their cursor.com redirect', async () => {
+    const client = await registered(ctx, ['https://cursor.com/agents/oauth/callback']);
+    const response = await fetch(
+      `${ctx.base}/authorize?${new URLSearchParams({
+        client_id: client.client_id,
+        response_type: 'code',
+        code_challenge: pkceChallenge('g'.repeat(43)),
+        code_challenge_method: 'S256',
+      })}`,
+      { redirect: 'manual' },
+    );
+    const view = await ctx.oauth.pending(new URL(response.headers.get('location') ?? '').searchParams.get('request') ?? '');
+    assert.deepEqual([view?.platform, view?.redirectLabel, view?.redirectKind], ['grok', 'cursor.com', 'web']);
+  });
+
+  it('refuses bad configuration', () => {
+    const base = { resource: 'https://m.example.com/mcp', consentUrl: '/c', scopes: { a: 'A' }, store: memoryStore() };
+    assert.throws(() => createOAuthServer({ ...base, issuer: 'https://m.example.com/sub' }), /origin/);
+    assert.throws(() => createOAuthServer({ ...base, issuer: 'https://m.example.com', tokenPrefix: 'a_b' }), /tokenPrefix/);
+  });
+});
+
+// helpers
+
+function postForm(url: string, body: Record<string, string>) {
+  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) });
+}
+
+function clientId(agent: Agent): string {
+  return (agent.clientInformation() as { client_id: string }).client_id;
+}
+
+function clientAuth(agent: Agent): Record<string, string> {
+  const info = agent.clientInformation() as { client_id: string; client_secret?: string };
+  return { client_id: info.client_id, ...(info.client_secret && { client_secret: info.client_secret }) };
+}
+
+async function authorize(ctx: { base: string; oauth: OAuthServer }, agent: Agent): Promise<OAuthTokens> {
+  const id = await startFlow(ctx, agent);
+  const code = new URL((await ctx.oauth.approve(id, { subject: 'owner' })) ?? '').searchParams.get('code') ?? '';
+  assert.equal(await auth(agent, { serverUrl: `${ctx.base}/mcp`, authorizationCode: code }), 'AUTHORIZED');
+  return agent.tokens() as OAuthTokens;
+}
+
+async function refresh(ctx: { base: string }, agent: Agent, tokens: OAuthTokens): Promise<OAuthTokens> {
+  const response = await postForm(`${ctx.base}/token`, {
+    grant_type: 'refresh_token',
+    refresh_token: tokens.refresh_token ?? '',
+    ...clientAuth(agent),
+  });
+  assert.equal(response.status, 200);
+  return (await response.json()) as OAuthTokens;
+}
+
+async function registered(ctx: { base: string }, uris: string[]): Promise<{ client_id: string; client_secret: string }> {
+  const response = await fetch(`${ctx.base}/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ redirect_uris: uris, token_endpoint_auth_method: 'client_secret_post' }),
+  });
+  assert.equal(response.status, 201);
+  return response.json();
+}

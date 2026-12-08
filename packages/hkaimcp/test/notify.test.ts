@@ -1,0 +1,330 @@
+import assert from 'node:assert/strict';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpError } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { registerNotificationTools } from '../src/mcp/index.ts';
+import { createNotifier, memoryNotifyStore, type Notifier, type NotifyStore, sqliteNotifyStore } from '../src/notify/index.ts';
+import { generateWebhookSecret, verifyGrokWebhook, verifyStandardWebhook } from '../src/signing/index.ts';
+import { nodeTransport } from '../src/webhooks/index.ts';
+
+interface Hit {
+  path: string;
+  headers: IncomingHttpHeaders;
+  body: string;
+}
+
+const EVENTS = [
+  { name: 'item.created', description: 'An item was added.', payloadSchema: { type: 'object' } },
+  { name: 'item.deleted', description: 'An item was removed.', payloadSchema: { type: 'object' } },
+];
+
+/** A local receiver standing in for Grok, Paseo, Discord and dots. hooks.lan "resolves" to a private address. */
+async function receiver() {
+  const hits: Hit[] = [];
+  let answer: (hit: Hit) => { status: number; body?: string } = () => ({ status: 200 });
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const hit = { path: req.url ?? '/', headers: req.headers, body: Buffer.concat(chunks).toString() };
+    hits.push(hit);
+    const reply = answer(hit);
+    res.writeHead(reply.status, { 'Content-Type': 'application/json' }).end(reply.body ?? '{}');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    hits,
+    at: (path: string) => hits.filter((hit) => hit.path === path),
+    url: (path: string) => `http://hooks.lan:${port}${path}`,
+    reply: (fn: typeof answer) => {
+      answer = fn;
+    },
+    post: {
+      lookup: async () => [{ address: '192.168.77.7', family: 4 as const }],
+      transport: (request: Parameters<typeof nodeTransport>[0], signal: AbortSignal) =>
+        nodeTransport({ ...request, destination: { address: '127.0.0.1', family: 4 } }, signal),
+    },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+for (const [name, makeStore] of [
+  ['memory', memoryNotifyStore],
+  ['sqlite', () => sqliteNotifyStore(new DatabaseSync(':memory:'))],
+] as const) {
+  describe(`notifier (${name} store)`, () => {
+    let hooks: Awaited<ReturnType<typeof receiver>>;
+    let store: NotifyStore;
+    let notifier: Notifier;
+    before(async () => {
+      hooks = await receiver();
+    });
+    after(() => hooks.close());
+    beforeEach(() => {
+      store = makeStore();
+      notifier = createNotifier({ store, events: EVENTS, serviceName: 'Test', policy: 'local', post: hooks.post });
+      hooks.reply(() => ({ status: 200 }));
+    });
+
+    it('Grok: prepare, nothing sent before the test, signed deliveries after, key rotation waits for a test', async () => {
+      const prepared = await notifier.prepareGrok('alice', { url: hooks.url('/grok-a') });
+      assert.match(prepared.senderSecret, /^[0-9a-f]{64}$/);
+      await notifier.emit('alice', 'item.created', { itemId: '1' });
+      await notifier.deliverDue();
+      assert.equal(hooks.at('/grok-a').length, 0, 'not before the test');
+
+      assert.equal((await notifier.test('alice', { provider: 'grok', replacementId: prepared.replacementId })).status, 200);
+      await notifier.emit('alice', 'item.created', { itemId: '2' }, 'New item');
+      assert.equal(await notifier.deliverDue(), 1);
+      const delivered = hooks.at('/grok-a').at(-1) as Hit;
+      assert.equal(JSON.parse(delivered.body).itemId, '2');
+      assert.ok(verifyGrokWebhook(delivered.headers['x-grokbot-signature'] as string, delivered.body, prepared.senderSecret));
+
+      assert.equal((await notifier.prepareGrok('alice', { url: hooks.url('/grok-a') })).senderSecret, prepared.senderSecret);
+      const rotated = await notifier.prepareGrok('alice', { url: hooks.url('/grok-a'), rotateSecret: true });
+      await notifier.emit('alice', 'item.created', { itemId: '3' });
+      await notifier.deliverDue();
+      const during = hooks.at('/grok-a').at(-1) as Hit;
+      assert.ok(
+        verifyGrokWebhook(during.headers['x-grokbot-signature'] as string, during.body, prepared.senderSecret),
+        'old key until tested',
+      );
+      await notifier.test('alice', { provider: 'grok', replacementId: rotated.replacementId });
+      await notifier.emit('alice', 'item.created', { itemId: '4' });
+      await notifier.deliverDue();
+      const after = hooks.at('/grok-a').at(-1) as Hit;
+      assert.ok(verifyGrokWebhook(after.headers['x-grokbot-signature'] as string, after.body, rotated.senderSecret));
+    });
+
+    it('Grok: a failed test keeps the previous routine and the pending replacement', async () => {
+      const first = await notifier.prepareGrok('alice', { url: hooks.url('/grok-old') });
+      await notifier.test('alice', { provider: 'grok', replacementId: first.replacementId });
+      const next = await notifier.prepareGrok('alice', { url: hooks.url('/grok-new') });
+      hooks.reply((hit) => ({ status: hit.path === '/grok-new' ? 500 : 200 }));
+      const failed = await notifier.test('alice', { provider: 'grok', replacementId: next.replacementId });
+      assert.deepEqual(failed, { status: 500, testedAt: null });
+      const status = await notifier.status('alice');
+      assert.equal(status.targets[0]?.url, hooks.url('/grok-old'));
+      assert.equal(status.grokReplacement?.replacementId, next.replacementId, 'still waiting');
+      await notifier.emit('alice', 'item.created', {});
+      await notifier.deliverDue();
+      assert.equal(JSON.parse((hooks.at('/grok-old').at(-1) as Hit).body).type, 'item.created', 'events keep going to the old routine');
+    });
+
+    it('keeps owners apart', async () => {
+      await notifier.setWebhook('alice', { provider: 'paseo', url: hooks.url('/paseo-a'), secret: 'ka' });
+      await notifier.test('alice', { provider: 'paseo' });
+      await notifier.emit('bob', 'item.created', {});
+      await notifier.deliverDue();
+      assert.equal(hooks.at('/paseo-a').length, 1, 'only the test; bob’s event is not alice’s');
+      const [target] = (await notifier.status('alice')).targets;
+      await assert.rejects(notifier.test('bob', { targetId: target?.id }), /No such notification target/);
+      assert.deepEqual(await notifier.remove('bob', { targetId: target?.id }), { removed: false });
+      assert.equal((await notifier.status('bob')).targets.length, 0);
+      assert.equal((await notifier.unread('alice')).events.length, 0);
+      assert.equal((await notifier.unread('bob')).events.length, 1);
+    });
+
+    it('Paseo with an event filter, Discord with text', async () => {
+      await notifier.setWebhook('alice', { provider: 'paseo', url: hooks.url('/paseo'), secret: 'phk_1', events: ['item.deleted'] });
+      await notifier.setWebhook('alice', { provider: 'discord', url: hooks.url('/discord') });
+      await notifier.test('alice', { provider: 'paseo' });
+      await notifier.test('alice', { provider: 'discord' });
+      await notifier.emit('alice', 'item.created', {}, 'created');
+      await notifier.emit('alice', 'item.deleted', {}, 'deleted');
+      await notifier.deliverDue();
+      assert.deepEqual(
+        hooks.at('/paseo').map((hit) => JSON.parse(hit.body).type),
+        ['test', 'item.deleted'],
+      );
+      assert.equal(hooks.at('/paseo')[1]?.headers.authorization, 'Bearer phk_1');
+      assert.deepEqual(
+        hooks.at('/discord').map((hit) => JSON.parse(hit.body).content),
+        ['Test: notification test', 'created', 'deleted'],
+      );
+      await assert.rejects(
+        notifier.setWebhook('alice', { provider: 'paseo', url: hooks.url('/x'), secret: 'k', events: ['nope'] }),
+        /Unknown event/,
+      );
+    });
+
+    it('signed webhooks: add, verify, rotate with overlap, edit', async () => {
+      const added = await notifier.addWebhook('alice', { url: hooks.url('/signed'), label: 'CI', events: ['item.created'] });
+      await notifier.test('alice', { targetId: added.id });
+      const first = hooks.at('/signed')[0] as Hit;
+      assert.ok(verifyStandardWebhook({ headers: first.headers as Record<string, string>, body: first.body, secret: added.secret }));
+      const rotated = await notifier.updateWebhook('alice', added.id, { rotateSecret: true, label: 'CI 2' });
+      assert.ok(rotated.secret && rotated.secret !== added.secret);
+      await notifier.emit('alice', 'item.created', {});
+      await notifier.deliverDue();
+      const signed = hooks.at('/signed').at(-1) as Hit;
+      for (const secret of [added.secret, rotated.secret as string]) {
+        assert.ok(
+          verifyStandardWebhook({ headers: signed.headers as Record<string, string>, body: signed.body, secret }),
+          'both during overlap',
+        );
+      }
+      assert.equal((await notifier.status('alice')).targets[0]?.label, 'CI 2');
+      const moved = await notifier.updateWebhook('alice', added.id, { url: hooks.url('/signed-2') });
+      assert.equal(moved.testedAt, null, 'a new URL must be tested again');
+      await assert.rejects(notifier.updateWebhook('bob', added.id, { label: 'x' }), /No such notification target/);
+    });
+
+    it('MCP events: verified subscribe, delivery, unsubscribe, removeSubscriber', async () => {
+      const secret = generateWebhookSecret();
+      hooks.reply((hit) => {
+        if (!verifyStandardWebhook({ headers: hit.headers as Record<string, string>, body: hit.body, secret })) return { status: 401 };
+        const body = JSON.parse(hit.body);
+        return { status: 200, body: body.type === 'verification' ? JSON.stringify({ challenge: body.challenge }) : '{}' };
+      });
+      const params = { name: 'item.created', delivery: { mode: 'webhook', url: hooks.url('/dots'), secret } };
+      const sub = await notifier.subscribe('alice', 'grant:1', params);
+      await notifier.emit('alice', 'item.created', { n: 1 });
+      await notifier.deliverDue();
+      const hit = hooks.at('/dots').at(-1) as Hit;
+      assert.equal(hit.headers['x-mcp-subscription-id'], sub.id);
+      assert.equal(JSON.parse(hit.body).n, 1);
+
+      await notifier.unsubscribe('alice', 'grant:1', { name: 'item.created', delivery: { mode: 'webhook', url: hooks.url('/dots') } });
+      assert.equal((await notifier.status('alice')).targets.length, 0);
+      await notifier.subscribe('alice', 'grant:2', params);
+      await notifier.removeSubscriber('alice', 'grant:2');
+      assert.equal((await notifier.status('alice')).targets.length, 0);
+
+      hooks.reply(() => ({ status: 200, body: '{"challenge":"wrong"}' }));
+      await assert.rejects(notifier.subscribe('alice', 'grant:3', params), { code: 'challenge_failed' });
+    });
+
+    it('retries 5xx, gives up on 410, and retries on request', async () => {
+      await notifier.setWebhook('alice', { provider: 'bearer', url: hooks.url('/flaky'), secret: 'k' });
+      await notifier.test('alice', { provider: 'bearer' });
+      hooks.reply(() => ({ status: 503 }));
+      await notifier.emit('alice', 'item.created', {});
+      await notifier.deliverDue();
+      const [queued] = await notifier.deliveries('alice');
+      assert.deepEqual([queued?.state, queued?.attempts], ['queued', 1]);
+      assert.ok((queued?.dueAt ?? 0) > Date.now() + 10_000);
+
+      hooks.reply(() => ({ status: 410 }));
+      await store.updateDelivery(queued?.id as string, { ...(queued as NonNullable<typeof queued>), dueAt: 0 });
+      await notifier.deliverDue();
+      const { failures } = await notifier.failures('alice', { provider: 'bearer' });
+      assert.deepEqual([failures[0]?.status, failures[0]?.attempts, failures[0]?.type], [410, 2, 'item.created']);
+      assert.equal((await notifier.failures('bob')).failures.length, 0);
+      await assert.rejects(notifier.retry('bob', failures[0]?.failureId as string), /No such failed notification/);
+
+      hooks.reply(() => ({ status: 200 }));
+      await notifier.retry('alice', failures[0]?.failureId as string);
+      await notifier.deliverDue();
+      assert.equal((await notifier.failures('alice')).failures.length, 0);
+    });
+
+    it('unread, purge, removeOwner', async () => {
+      await notifier.emit('alice', 'item.created', { n: 1 });
+      await notifier.emit('alice', 'item.deleted', { n: 2 });
+      assert.deepEqual(
+        (await notifier.unread('alice', { markRead: false })).events.map((e) => e.n),
+        [1, 2],
+      );
+      assert.equal((await notifier.unread('alice')).events.length, 2);
+      assert.equal((await notifier.unread('alice')).events.length, 0);
+      assert.equal(await notifier.purge(-1), 2, 'a cutoff one day ahead covers events made this millisecond');
+      await notifier.setWebhook('alice', { provider: 'paseo', url: hooks.url('/p'), secret: 'k' });
+      await notifier.removeOwner('alice');
+      assert.equal((await notifier.status('alice')).targets.length, 0);
+    });
+
+    it('refuses unsafe URLs when saving', async () => {
+      await assert.rejects(notifier.setWebhook('alice', { provider: 'paseo', url: 'http://127.0.0.1:9/x', secret: 'k' }), {
+        code: 'blocked_address',
+      });
+      await assert.rejects(notifier.prepareGrok('alice', { url: 'ftp://hooks.lan/x' }), { code: 'invalid_url' });
+      await assert.rejects(
+        notifier.test('alice', { provider: 'grok', replacementId: crypto.randomUUID() }),
+        /No matching Grok replacement/,
+      );
+    });
+  });
+}
+
+describe('sqliteNotifyStore inside an outer transaction', () => {
+  it('emit works within the service’s own BEGIN … COMMIT', async () => {
+    const db = new DatabaseSync(':memory:');
+    const notifier = createNotifier({ store: sqliteNotifyStore(db), events: EVENTS, serviceName: 'T' });
+    db.exec('BEGIN');
+    await notifier.emit('alice', 'item.created', {});
+    db.exec('ROLLBACK');
+    assert.equal((await notifier.unread('alice')).events.length, 0, 'rolled back with the outer transaction');
+    db.exec('BEGIN');
+    await notifier.emit('alice', 'item.created', {});
+    db.exec('COMMIT');
+    assert.equal((await notifier.unread('alice')).events.length, 1);
+  });
+});
+
+describe('registerNotificationTools', () => {
+  async function connect(context: Parameters<typeof registerNotificationTools>[2]) {
+    const notifier = createNotifier({ store: memoryNotifyStore(), events: EVENTS, serviceName: 'T', policy: 'local' });
+    const server = new McpServer({ name: 't', version: '1' });
+    registerNotificationTools(server, notifier, context);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const client = new Client({ name: 'c', version: '1' });
+    await client.connect(b);
+    return { client, notifier };
+  }
+
+  it('uses the kongroo-dot / hkwallet tool names, gated by read and write', async () => {
+    const full = await connect({ owner: 'alice', subscriber: 'key:1' });
+    assert.deepEqual((await full.client.listTools()).tools.map((t) => t.name).sort(), [
+      'get_notification_webhook',
+      'list_notification_webhook_failures',
+      'list_unread_activity',
+      'prepare_grok_webhook',
+      'remove_notification_webhook',
+      'retry_notification_webhook_delivery',
+      'set_notification_webhook',
+      'test_notification_webhook',
+    ]);
+    const readOnly = await connect({ owner: 'alice', subscriber: 'key:1', write: false });
+    assert.deepEqual((await readOnly.client.listTools()).tools.map((t) => t.name).sort(), [
+      'get_notification_webhook',
+      'list_notification_webhook_failures',
+      'list_unread_activity',
+    ]);
+  });
+
+  it('acts for the given owner and maps errors', async () => {
+    const { client, notifier } = await connect({ owner: 'alice', subscriber: 'key:1' });
+    await notifier.emit('alice', 'item.created', { n: 1 });
+    const unread = await client.callTool({ name: 'list_unread_activity', arguments: { content: true } });
+    assert.equal(JSON.parse((unread.content as { text: string }[])[0]?.text ?? '').events[0].n, 1);
+    const bad = await client.callTool({ name: 'test_notification_webhook', arguments: { provider: 'grok' } });
+    assert.deepEqual([bad.isError, (bad.content as { text: string }[])[0]?.text], [true, 'Call prepare_grok_webhook first']);
+    const blocked = await client.callTool({
+      name: 'set_notification_webhook',
+      arguments: { provider: 'paseo', url: 'ftp://x', secret: 'k' },
+    });
+    assert.match((blocked.content as { text: string }[])[0]?.text ?? '', /^invalid_url/);
+
+    const list = await client.request({ method: 'events/list' }, z.looseObject({}));
+    assert.deepEqual(
+      (list.events as { name: string }[]).map((e) => e.name),
+      ['item.created', 'item.deleted'],
+    );
+    const refused = await client
+      .request(
+        { method: 'events/subscribe', params: { name: 'nope', delivery: { mode: 'webhook', url: 'https://a.example/x', secret: 'x' } } },
+        z.looseObject({}),
+      )
+      .catch((error) => error);
+    assert.ok(refused instanceof McpError);
+    assert.equal(refused.code, -32602);
+  });
+});

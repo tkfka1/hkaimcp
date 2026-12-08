@@ -1,6 +1,6 @@
 {
   "name": "hkaimcp",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Connect an MCP server to Grok Bot, Paseo Hub, OpenAI dots, Meta Muse and webhooks: OAuth 2.1 for MCP, signed delivery, SSRF guard, MCP events.",
   "license": "MIT",
   "author": "hankyo (https://github.com/tkfka1)",
@@ -58,6 +58,14 @@
       "types": "./dist/oauth/index.d.ts",
       "default": "./dist/oauth/index.js"
     },
+    "./notify": {
+      "types": "./dist/notify/index.d.ts",
+      "default": "./dist/notify/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "default": "./dist/mcp/index.js"
+    },
     "./package.json": "./package.json"
   },
   "sideEffects": false,
@@ -68,6 +76,19 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "zod": "^3.25.0 || ^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@modelcontextprotocol/sdk": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
   }
 }

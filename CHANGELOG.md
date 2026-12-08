@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+- `hkaimcp/notify`: notifications to agents per owner (bot, profile, user): an outbox with retries, Grok Bot routines with
+  key replacement, Paseo Hub / Bearer / Discord, MCP events subscriptions (OpenAI dots), owner-managed signed webhooks with
+  secret rotation, unread activity for polling (Meta Muse), purge. Stores: `sqliteNotifyStore`, `memoryNotifyStore`,
+  or your own `NotifyStore`.
+- `hkaimcp/mcp`: `registerNotificationTools(server, notifier, { owner, subscriber })` registers the tool names Grok Bot
+  routines already use on kongroo-dot and hkwallet (`get/set/test/remove_notification_webhook`, `prepare_grok_webhook`,
+  `list_notification_webhook_failures`, `retry_notification_webhook_delivery`, `list_unread_activity`) and `events/*`.
+  Peer dependencies: `@modelcontextprotocol/sdk`, `zod`.
+- `hkaimcp/oauth`: accepts `offline_access`; it is kept on the grant and not shown as a permission.
+- Template uses `hkaimcp/notify` and `hkaimcp/mcp`; `list_notification_failures` is now `list_notification_webhook_failures`.
 
 - Template: removed the Dockerfile and deployment notes; it runs with `npm start`. README has a short table of what each agent needs to connect.
 - CI checks the template (a degit copy) against this checkout's library by installing, testing and starting it.

@@ -533,3 +533,69 @@ describe('OAuth rate limits', () => {
     for (let i = 0; i < 3; i++) assert.equal((await register(oauth))?.status, 201);
   });
 });
+
+describe('offline_access', () => {
+  const ctx = harness(memoryStore);
+  const begin = async (scope: string) => {
+    const client = await registered(ctx, ['https://a.example.com/cb']);
+    const verifier = 'o'.repeat(43);
+    const response = await fetch(
+      `${ctx.base}/authorize?${new URLSearchParams({
+        client_id: client.client_id,
+        response_type: 'code',
+        code_challenge: pkceChallenge(verifier),
+        code_challenge_method: 'S256',
+        scope,
+      })}`,
+      { redirect: 'manual' },
+    );
+    assert.equal(response.status, 303, 'accepted, not invalid_scope');
+    return { client, verifier, id: new URL(response.headers.get('location') ?? '').searchParams.get('request') ?? '' };
+  };
+  const exchange = async (client: { client_id: string; client_secret: string }, code: string, verifier: string) =>
+    (await postForm(`${ctx.base}/token`, {
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: verifier,
+      client_id: client.client_id,
+      client_secret: client.client_secret,
+    }).then((r) => r.json())) as OAuthTokens;
+
+  it('is accepted, hidden from the consent screen, and kept on the grant', async () => {
+    const { client, verifier, id } = await begin('read offline_access');
+    assert.deepEqual(
+      (await ctx.oauth.pending(id))?.scopes.map((s) => s.name),
+      ['read'],
+    );
+    const code = new URL((await ctx.oauth.approve(id, { subject: 'owner' })) ?? '').searchParams.get('code') ?? '';
+    const tokens = await exchange(client, code, verifier);
+    assert.equal(tokens.scope, 'read offline_access');
+    const refreshed = await postForm(`${ctx.base}/token`, {
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token ?? '',
+      scope: 'offline_access',
+      client_id: client.client_id,
+      client_secret: client.client_secret,
+    });
+    assert.equal(refreshed.status, 200, 'refresh asking only offline_access does not add scopes');
+  });
+
+  it('alone means the default scopes, and narrowing still works', async () => {
+    const { client, verifier, id } = await begin('offline_access');
+    assert.deepEqual(
+      (await ctx.oauth.pending(id))?.scopes.map((s) => s.name),
+      ['read', 'write'],
+    );
+    const code = new URL((await ctx.oauth.approve(id, { subject: 'owner', scopes: ['read'] })) ?? '').searchParams.get('code') ?? '';
+    const tokens = await exchange(client, code, verifier);
+    assert.equal(tokens.scope, 'read offline_access');
+    const refreshed = await postForm(`${ctx.base}/token`, {
+      grant_type: 'refresh_token',
+      refresh_token: tokens.refresh_token ?? '',
+      scope: 'offline_access',
+      client_id: client.client_id,
+      client_secret: client.client_secret,
+    });
+    assert.equal(refreshed.status, 200, 'a narrowed grant can still refresh with offline_access');
+  });
+});

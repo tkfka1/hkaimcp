@@ -17,7 +17,7 @@
 GitHub Release에서 받습니다(npm 계정 불필요).
 
 ```sh
-npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.1/hkaimcp-0.2.1.tgz
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.3.0/hkaimcp-0.3.0.tgz
 ```
 
 새 버전은 [Releases](https://github.com/tkfka1/hkaimcp/releases)에서 주소의 버전만 바꿔 받습니다.
@@ -71,10 +71,37 @@ const redirectTo = await oauth.approve(requestId, { subject: userId, scopes: ['r
 - 코드 재사용, 다른 클라이언트의 코드·refresh token, 동시 refresh 중 하나만 성공 — 모두 테스트로 확인합니다.
 - 승인 화면에 CSP `form-action`을 걸지 마세요. 브라우저가 승인 뒤 에이전트로 가는 redirect에도 적용해 막습니다.
 - `oauth.grants(subject)`, `oauth.revokeGrant(subject, id)`로 연결된 앱을 보여 주고 끊습니다.
+- `offline_access`를 요청해도 받습니다. 권한 목록에는 나오지 않고 grant에만 남습니다.
 - 횟수 제한: 등록 시간당 20회, authorize 15분당 100회, token·revoke 15분당 50회(IP별). 넘으면 `429`와 `Retry-After`.
   `rateLimits`로 바꾸거나 `false`로 끕니다. 메모리에 세므로 프로세스마다 따로이고 재시작하면 초기화됩니다.
 
-### 알림 보내기
+### 알림 (`hkaimcp/notify`, `hkaimcp/mcp`)
+
+소유자(봇, 프로필, 사용자)별 알림 엔진입니다. 전송 큐와 재시도, Grok 루틴 키 교체, Paseo·Bearer·Discord, dots 구독,
+소유자가 관리하는 서명 웹훅, 폴링용 안 읽은 활동(Muse)을 한곳에서 처리합니다.
+
+```ts
+import { createNotifier, sqliteNotifyStore } from 'hkaimcp/notify';
+import { NOTIFICATION_INSTRUCTIONS, registerNotificationTools } from 'hkaimcp/mcp';
+
+const notifier = createNotifier({ store: sqliteNotifyStore(db), events: EVENTS, serviceName: '내 서비스' });
+notifier.start(); // 2초마다 보낼 것을 보냄
+
+// 일이 생기면 (owner = 봇 id, 프로필 id 등)
+await notifier.emit(owner, 'note.created', { noteId }, '새 메모');
+
+// MCP 서버를 만들 때: kongroo-dot·hkwallet과 같은 이름의 도구 8개 + events/list|subscribe|unsubscribe
+registerNotificationTools(server, notifier, { owner, subscriber: `grant:${grantId}`, write: scopes.includes('write') });
+```
+
+- 도구 이름은 Grok 봇 루틴이 이미 쓰는 것과 같습니다: `get/set/test/remove_notification_webhook`, `prepare_grok_webhook`,
+  `list_notification_webhook_failures`, `retry_notification_webhook_delivery`, `list_unread_activity`.
+- 화면용: `status`, `addWebhook`·`updateWebhook`(서명 키 교체 시 5분 동안 두 키로 서명), `deliveries`, `failures`, `retry`.
+- 소유자끼리 섞이지 않습니다. 다른 소유자의 대상·실패 건은 찾을 수 없다고 답합니다.
+- 키나 연결을 끊을 때 `removeSubscriber(owner, subscriber)`, 소유자를 지울 때 `removeOwner(owner)`.
+- 저장소는 `sqliteNotifyStore`(node:sqlite, 서비스 트랜잭션 안에서도 동작)나 `memoryNotifyStore`. 다른 DB는 `NotifyStore`를 구현합니다.
+
+### 웹훅 한 건 보내기 (직접 다룰 때)
 
 ```ts
 import { grok, postWebhook, deliveryOutcome, retryDelay } from 'hkaimcp';

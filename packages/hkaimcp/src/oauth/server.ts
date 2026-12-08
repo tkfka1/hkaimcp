@@ -97,6 +97,7 @@ function plainError(status: number, message: string): Response {
   return new Response(message, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...noStore } });
 }
 
+const OFFLINE = 'offline_access';
 const verifierPattern = /^[A-Za-z0-9._~-]{43,128}$/;
 const challengePattern = /^[A-Za-z0-9_-]{43}$/;
 const MAX_FORM = 16 * 1024;
@@ -163,11 +164,13 @@ export function createOAuthServer(options: OAuthServerOptions) {
     authorization_response_iss_parameter_supported: true,
   };
 
-  const parseScopes = (value: string | null | undefined): string[] | undefined => {
+  // `offline_access` (asked for by some clients, e.g. ChatGPT) is accepted and kept on the grant, never shown
+  // as a permission: refresh tokens are always issued anyway.
+  const parseScopes = (value: string | null | undefined, fillDefaults = true): string[] | undefined => {
     if (value == null || value.trim() === '') return undefined;
     const scopes = [...new Set(value.trim().split(/\s+/))];
-    if (scopes.some((scope) => !supported.includes(scope))) throw new OAuthError('invalid_scope', 'Unsupported scope');
-    return scopes;
+    if (scopes.some((scope) => scope !== OFFLINE && !supported.includes(scope))) throw new OAuthError('invalid_scope', 'Unsupported scope');
+    return scopes.some((scope) => scope !== OFFLINE) || !fillDefaults ? scopes : [...defaults, ...scopes];
   };
 
   const checkResource = (value: string | null) => {
@@ -382,8 +385,10 @@ export function createOAuthServer(options: OAuthServerOptions) {
       if (!grant || grant.clientId !== client.id || grant.refreshExpiresAt <= now() || grant.resource !== resource) {
         throw new OAuthError('invalid_grant', 'Refresh token expired or already used');
       }
-      const asked = parseScopes(params.get('scope'));
-      if (asked?.some((scope) => !grant.scopes.includes(scope))) throw new OAuthError('invalid_scope', 'Cannot add scopes on refresh');
+      const asked = parseScopes(params.get('scope'), false);
+      if (asked?.some((scope) => scope !== OFFLINE && !grant.scopes.includes(scope))) {
+        throw new OAuthError('invalid_scope', 'Cannot add scopes on refresh');
+      }
       return issue(grant, hash);
     }
 
@@ -460,7 +465,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
         redirectLabel: redirectLabel(url),
         redirectKind: redirectKind(url) ?? 'web',
         platform: detectClient(request.redirectUri),
-        scopes: request.scopes.map((name) => ({ name, description: options.scopes[name] ?? name })),
+        scopes: request.scopes.filter((name) => name !== OFFLINE).map((name) => ({ name, description: options.scopes[name] ?? name })),
         expiresAt: request.expiresAt,
       };
     },
@@ -475,9 +480,11 @@ export function createOAuthServer(options: OAuthServerOptions) {
     ): Promise<string | undefined> {
       const request = /^[0-9a-f-]{36}$/.test(id) ? await store.getPending(id) : undefined;
       if (!request || request.codeHash || request.expiresAt <= now()) return undefined;
-      const scopes = approval.scopes ?? request.scopes;
-      if (!scopes.length || scopes.some((scope) => !request.scopes.includes(scope)))
+      const asked = request.scopes.filter((scope) => scope !== OFFLINE);
+      const chosen = (approval.scopes ?? asked).filter((scope) => scope !== OFFLINE);
+      if (!chosen.length || chosen.some((scope) => !asked.includes(scope)))
         throw new Error('Approved scopes must be a non-empty subset of the request');
+      const scopes = request.scopes.includes(OFFLINE) ? [...chosen, OFFLINE] : chosen;
       const code = generateToken(prefix, 'ac');
       const stored = await store.approvePending(id, {
         codeHash: hashToken(code),

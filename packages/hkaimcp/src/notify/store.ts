@@ -1,0 +1,192 @@
+/**
+ * Storage for notifications. Every row belongs to an `owner` (a bot, a profile, a user — whatever your service
+ * scopes data by). Times: ISO strings for display, Unix milliseconds for scheduling.
+ */
+
+export type TargetKind =
+  /** One per owner and provider, set up by an agent or the owner: grok, paseo, bearer, discord. */
+  | 'manual'
+  /** Created by an MCP events client (OpenAI dots) through `events/subscribe`; expires unless renewed. */
+  | 'subscription'
+  /** Named, Standard Webhooks–signed endpoints the owner manages; many per owner. */
+  | 'webhook';
+
+export interface NotifyTarget {
+  id: string;
+  owner: string;
+  kind: TargetKind;
+  /** grok, paseo, bearer, discord, or mcp-events (subscriptions and signed webhooks). */
+  provider: string;
+  label: string | null;
+  url: string;
+  secret: string;
+  previousSecret: string | null;
+  previousSecretUntil: number | null;
+  /** Event types delivered here; null means all. */
+  events: string[] | null;
+  /** The connection that created a subscription (`grant:<id>`, `key:<id>`…). */
+  subscriber: string | null;
+  /** Only verified targets receive events. */
+  verifiedAt: string | null;
+  expiresAt: number | null;
+  createdAt: string;
+}
+
+export interface NotifyEvent {
+  id: string;
+  owner: string;
+  type: string;
+  payload: Record<string, unknown>;
+  /** One-line human summary (used by Discord). */
+  text: string;
+  createdAt: string;
+  readAt: string | null;
+}
+
+export type DeliveryState = 'queued' | 'delivered' | 'failed';
+
+export interface NotifyDelivery {
+  id: string;
+  owner: string;
+  eventId: string;
+  targetId: string;
+  attempts: number;
+  dueAt: number;
+  state: DeliveryState;
+  lastStatus: number | null;
+  updatedAt: string;
+}
+
+/** A new Grok routine or key, waiting for its first successful test. */
+export interface GrokPending {
+  owner: string;
+  id: string;
+  url: string;
+  secret: string;
+  label: string | null;
+  createdAt: string;
+}
+
+type MaybePromise<T> = T | Promise<T>;
+
+export interface NotifyStore {
+  getTarget(id: string): MaybePromise<NotifyTarget | undefined>;
+  listTargets(owner: string): MaybePromise<NotifyTarget[]>;
+  /** Insert or replace by id. */
+  saveTarget(target: NotifyTarget): MaybePromise<void>;
+  /** Also drops the target's queued deliveries. */
+  deleteTarget(id: string): MaybePromise<void>;
+  /** Verified, unexpired targets of the owner that take this event type. */
+  receivers(owner: string, type: string, now: number): MaybePromise<NotifyTarget[]>;
+
+  getGrokPending(owner: string): MaybePromise<GrokPending | undefined>;
+  setGrokPending(owner: string, pending: GrokPending | null): MaybePromise<void>;
+
+  /** Store the event and its first deliveries together. */
+  addEvent(event: NotifyEvent, deliveries: NotifyDelivery[]): MaybePromise<void>;
+  getEvent(id: string): MaybePromise<NotifyEvent | undefined>;
+  unread(owner: string, limit: number): MaybePromise<NotifyEvent[]>;
+  markRead(ids: string[], at: string): MaybePromise<void>;
+
+  dueDeliveries(now: number, limit: number): MaybePromise<NotifyDelivery[]>;
+  updateDelivery(id: string, change: Pick<NotifyDelivery, 'attempts' | 'state' | 'dueAt' | 'lastStatus' | 'updatedAt'>): MaybePromise<void>;
+  /** Newest first. */
+  deliveries(owner: string, filter: { state?: DeliveryState; targetId?: string; limit: number }): MaybePromise<NotifyDelivery[]>;
+  /** Queue a failed delivery again. Returns false if it is not the owner's or not failed. */
+  retryDelivery(owner: string, id: string, now: number): MaybePromise<boolean>;
+
+  /** Remove everything that belongs to the owner. */
+  removeOwner(owner: string): MaybePromise<void>;
+  /** Remove events older than `before` (ISO) that have nothing queued, and subscriptions expired at `now` (ms). */
+  purge(before: string, now: number): MaybePromise<number>;
+}
+
+/** In-memory store for tests and demos. */
+export function memoryNotifyStore(): NotifyStore {
+  const targets = new Map<string, NotifyTarget>();
+  const pending = new Map<string, GrokPending>();
+  const events = new Map<string, NotifyEvent>();
+  const deliveries = new Map<string, NotifyDelivery>();
+  const copy = <T>(value: T): T => structuredClone(value);
+  return {
+    getTarget: (id) => (targets.has(id) ? copy(targets.get(id) as NotifyTarget) : undefined),
+    listTargets: (owner) => [...targets.values()].filter((t) => t.owner === owner).map(copy),
+    saveTarget: (target) => void targets.set(target.id, copy(target)),
+    deleteTarget(id) {
+      targets.delete(id);
+      for (const [key, d] of deliveries) if (d.targetId === id && d.state === 'queued') deliveries.delete(key);
+    },
+    receivers: (owner, type, now) =>
+      [...targets.values()]
+        .filter(
+          (t) =>
+            t.owner === owner &&
+            t.verifiedAt &&
+            (t.events === null || t.events.includes(type)) &&
+            (t.expiresAt === null || t.expiresAt > now),
+        )
+        .map(copy),
+    getGrokPending: (owner) => (pending.has(owner) ? copy(pending.get(owner) as GrokPending) : undefined),
+    setGrokPending(owner, value) {
+      if (value) pending.set(owner, copy(value));
+      else pending.delete(owner);
+    },
+    addEvent(event, list) {
+      events.set(event.id, copy(event));
+      for (const d of list) deliveries.set(d.id, copy(d));
+    },
+    getEvent: (id) => (events.has(id) ? copy(events.get(id) as NotifyEvent) : undefined),
+    unread: (owner, limit) =>
+      [...events.values()]
+        .filter((e) => e.owner === owner && !e.readAt)
+        .slice(0, limit)
+        .map(copy),
+    markRead(ids, at) {
+      for (const id of ids) {
+        const event = events.get(id);
+        if (event && !event.readAt) event.readAt = at;
+      }
+    },
+    dueDeliveries: (now, limit) =>
+      [...deliveries.values()]
+        .filter((d) => d.state === 'queued' && d.dueAt <= now)
+        .sort((a, b) => a.dueAt - b.dueAt)
+        .slice(0, limit)
+        .map(copy),
+    updateDelivery(id, change) {
+      const d = deliveries.get(id);
+      if (d) Object.assign(d, change);
+    },
+    deliveries: (owner, { state, targetId, limit }) =>
+      [...deliveries.values()]
+        .filter((d) => d.owner === owner && (!state || d.state === state) && (!targetId || d.targetId === targetId))
+        .reverse()
+        .slice(0, limit)
+        .map(copy),
+    retryDelivery(owner, id, now) {
+      const d = deliveries.get(id);
+      if (!d || d.owner !== owner || d.state !== 'failed') return false;
+      Object.assign(d, { state: 'queued', attempts: 0, dueAt: now, updatedAt: new Date(now).toISOString() });
+      return true;
+    },
+    removeOwner(owner) {
+      for (const [k, v] of targets) if (v.owner === owner) targets.delete(k);
+      for (const [k, v] of events) if (v.owner === owner) events.delete(k);
+      for (const [k, v] of deliveries) if (v.owner === owner) deliveries.delete(k);
+      pending.delete(owner);
+    },
+    purge(before, now) {
+      let removed = 0;
+      const queued = new Set([...deliveries.values()].filter((d) => d.state === 'queued').map((d) => d.eventId));
+      for (const [id, e] of events) {
+        if (e.createdAt < before && !queued.has(id)) {
+          events.delete(id);
+          for (const [k, d] of deliveries) if (d.eventId === id) deliveries.delete(k);
+          removed++;
+        }
+      }
+      for (const [id, t] of targets) if (t.kind === 'subscription' && t.expiresAt !== null && t.expiresAt <= now) targets.delete(id);
+      return removed;
+    },
+  };
+}

@@ -14,9 +14,13 @@
 
 ## 설치
 
+GitHub Release에서 받습니다(npm 계정 불필요).
+
 ```sh
-npm i hkaimcp
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.0/hkaimcp-0.2.0.tgz
 ```
+
+새 버전은 [Releases](https://github.com/tkfka1/hkaimcp/releases)에서 주소의 버전만 바꿔 받습니다.
 
 ## 공급자
 

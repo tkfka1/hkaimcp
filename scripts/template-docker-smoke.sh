@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the template the way a user gets it (a degit copy, hkaimcp from a package), run the image, and check it answers.
+# Check the template against the library in this checkout (not the released one) the way a user gets it:
+# a degit copy, hkaimcp from a packed tarball. Runs the template's tests, builds the image, runs it and checks it answers.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
@@ -11,9 +12,9 @@ cp -r "$root/template" "$work/app"
 rm -rf "$work/app/node_modules" "$work/app/data"
 mv "$work"/hkaimcp-*.tgz "$work/app/"
 cd "$work/app"
-# Until hkaimcp is on npm, point the dependency at the packed tarball.
 npm pkg set dependencies.hkaimcp="file:./$(ls hkaimcp-*.tgz)"
 npm install --no-audit --no-fund >/dev/null
+npm test >/dev/null && echo "template tests pass against this checkout's library"
 sed -i 's#^COPY package.json package-lock.json ./#COPY package.json package-lock.json hkaimcp-*.tgz ./#' Dockerfile
 
 docker build -q -t "$name" . >/dev/null

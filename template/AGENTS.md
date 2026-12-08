@@ -7,7 +7,9 @@ This service follows the hkyo stack ([docs/stack.md](https://github.com/tkfka1/h
 - Node 24, TypeScript run directly (type stripping). No build step for the server. Use only erasable syntax:
   no `enum`, no `namespace`, no constructor parameter properties. Import local files with the `.ts` extension.
 - HTTP: Hono. MCP: `@modelcontextprotocol/sdk` (`McpServer` + `WebStandardStreamableHTTPServerTransport`, stateless).
-- OAuth, webhooks, signing, SSRF guard: `hkaimcp`. Do not re-implement them.
+- OAuth, webhooks, signing, SSRF guard: `hkaimcp`. Do not re-implement them. Docs: https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt
+- hkaimcp is installed from the GitHub Release URL in `package.json`; it is not on npm (`npm install hkaimcp` fails).
+  To upgrade, change the version in that URL (see https://github.com/tkfka1/hkaimcp/releases).
 - Storage: `node:sqlite` (`src/db.ts`). Validation: `zod`.
 - UI: hkaiservice (CSS + `hk.js` from the CDN), plain HTML/JS in `public/`. Follow hkaiservice's DESIGN.md.
 - Lint/format: Biome. Tests: `node --test`.

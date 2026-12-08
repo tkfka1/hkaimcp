@@ -1,0 +1,39 @@
+# hkaimcp
+
+> Library and service template for MCP servers that AI agents connect to: Grok Bot, OpenAI dots (ChatGPT), Meta Muse, Paseo Hub, Codex CLI, Claude Code. Provides an OAuth 2.1 authorization server for MCP (Web-standard Request/Response), signed webhook delivery with an SSRF guard, Grok Bot and Standard Webhooks signing, and the MCP events extension. TypeScript, Node 24, no runtime dependencies.
+
+Install: hkaimcp is NOT on the npm registry; `npm install hkaimcp` fails with 404. Install the GitHub Release tarball:
+`npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.0/hkaimcp-0.2.0.tgz` (newer versions: https://github.com/tkfka1/hkaimcp/releases).
+
+New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && npm install`. The template is Hono + `@modelcontextprotocol/sdk` + hkaimcp + hkaiservice UI + node:sqlite + Dockerfile, and runs TypeScript directly (no build). Replace the example "notes" feature; keep OAuth, API keys and notifications.
+
+## Start here
+
+- [README](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/README.md): what is in the repository, release process.
+- [Library guide](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/packages/hkaimcp/README.md): OAuth server, webhooks, providers, MCP events, with code.
+- [Template guide](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/README.md): features, structure, connecting each agent platform, environment variables, deployment.
+- [Template rules for agents](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/AGENTS.md): what to keep, where to add tools and events.
+- [Stack standard](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/docs/stack.md): Node 24 + TypeScript, Hono, MCP SDK + hkaimcp, hkaiservice, zod, node:sqlite or PostgreSQL, Biome, node --test.
+
+## Template source (reference implementation)
+
+- [src/app.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/app.ts): mounting `oauth.handle`, `/mcp` with OAuth or API key, consent page routes, owner API.
+- [src/mcp.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/mcp.ts): tools registered per scope, notification tools, `events/list|subscribe|unsubscribe` handlers.
+- [src/notify.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/notify.ts): event outbox, delivery loop with retries, Grok key replacement flow, Paseo/Bearer/Discord, dots subscriptions, Muse polling.
+- [src/pages.ts](https://raw.githubusercontent.com/tkfka1/hkaimcp/main/template/src/pages.ts): consent page and CSP (no `form-action` on the consent page).
+
+## Library API
+
+- `hkaimcp/oauth`: `createOAuthServer({ issuer, resource, consentUrl, scopes, store })` → `handle(request)`, `authenticate(authorizationHeader)`, `unauthorized()`, `pending(id)`, `approve(id, { subject, scopes })`, `deny(id)`, `grants(subject)`, `revokeGrant(subject, id)`; stores `sqliteStore(db)`, `memoryStore()`, interface `OAuthStore`.
+- `hkaimcp/webhooks`: `postWebhook(url, body, headers, { policy: 'public' | 'local' })`, `parseCallbackUrl`, `resolveDestination`, `deliveryOutcome(status, attempts)`, `retryDelay(attempts)`.
+- `hkaimcp/providers`: `grok`, `paseo`, `bearer`, `discord`, `mcpEvents` (OpenAI dots), `muse` (polling); `provider.request(target, message)` → `{ body, headers }`; `getProvider(id)`, `detectClient(redirectUri)`.
+- `hkaimcp/signing`: `signGrokWebhook`, `verifyGrokWebhook`, `signStandardWebhook`, `verifyStandardWebhook`, `generateWebhookSecret`, `generateGrokSecret`.
+- `hkaimcp/events`: `listEvents`, `parseSubscribeParams`, `subscriptionId`, `verifyCallback`, `refreshBefore`, `VERIFICATION_FAILED` (-32015).
+- Errors: `HkaimcpError` with `code`: invalid_url, insecure_url, blocked_address, unresolvable, invalid_secret, response_too_large, challenge_failed, timeout.
+
+## Rules
+
+- Do not re-implement OAuth, webhook signing or URL safety checks; use hkaimcp.
+- Never `fetch` a user-supplied webhook URL directly; use `postWebhook` (or the template's notifier).
+- Register MCP tools only for the scopes the caller has (`read` / `write`), with `annotations`.
+- Run `npm run check` (lint, typecheck, tests) before finishing.

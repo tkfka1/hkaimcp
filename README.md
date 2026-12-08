@@ -15,6 +15,44 @@ npx degit tkfka1/hkaimcp/template my-service
 kongroo-dot, hkwallet, 등용문이 각자 만들던 연결 코드를 모은 것입니다. 서명은 kongroo-dot 구현과 바이트 단위로 같은지,
 OAuth는 공식 MCP SDK 클라이언트로 처음부터 끝까지 테스트합니다.
 
+## AI 에이전트에게 맡기기
+
+Claude Code, Codex, Cursor 같은 코딩 에이전트에게 아래 문장을 그대로 붙여 넣고 `<...>`만 바꾸세요.
+에이전트가 모르는 것(npm에 없다는 점, 템플릿 위치, 지켜야 할 부분)을 문장에 담아 두었습니다.
+
+**새 서비스 만들기**
+
+```text
+tkfka1/hkaimcp 템플릿으로 <무엇을 하는> MCP 서비스를 만들어 줘.
+- `npx degit tkfka1/hkaimcp/template <폴더 이름>`으로 시작하고, 복사된 AGENTS.md를 따라.
+- 예시 기능인 메모(src/notes.ts, src/mcp.ts의 메모 도구, 화면의 메모 탭)를 <기능 설명>으로 바꿔.
+- OAuth, 연결 키, 알림(Grok Bot·Paseo·Discord·OpenAI dots·Meta Muse)은 그대로 두고, 새 기능에서 생기는 일은 notifier.emit으로 알려.
+- 테스트도 새 기능에 맞게 고치고, 끝나면 `npm run check`가 통과해야 해.
+```
+
+**기존 서비스에 붙이기**
+
+```text
+이 서비스의 MCP 연결 부분을 hkaimcp로 바꿔 줘. 먼저 https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt 를 읽어.
+- hkaimcp는 npm에 없어. `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.0/hkaimcp-0.2.0.tgz`로 설치해.
+- 직접 만든 OAuth, 웹훅 서명, 내부 주소 차단 코드를 hkaimcp의 oauth, webhooks, providers, events로 바꿔.
+- MCP 주소, 권한 이름, 토큰 형식, 알림 본문처럼 이미 연결된 에이전트가 기대하는 것은 바꾸지 마.
+- 바꾸기 전과 후에 테스트를 돌려서 결과를 보여 줘.
+```
+
+**알림 받을 곳 추가**
+
+```text
+<이벤트>가 생기면 연결된 에이전트에게 알려 줘. src/notify.ts의 EVENTS에 이벤트를 추가하고 notifier.emit으로 보내.
+Grok Bot·Paseo·Discord·OpenAI dots·Meta Muse 모두 받는지 테스트로 확인해.
+```
+
+에이전트가 계속 이 규칙을 따르게 하려면:
+
+- **기존 저장소**: [`agents/AGENTS.snippet.md`](agents/AGENTS.snippet.md)를 그 저장소의 `AGENTS.md`(또는 `CLAUDE.md`)에 붙여 넣습니다. 템플릿으로 만든 서비스에는 이미 들어 있습니다.
+- **Claude Code 스킬**: [`skills/hkaimcp/`](skills/hkaimcp/SKILL.md) 폴더를 프로젝트의 `.claude/skills/hkaimcp/`로 복사합니다. "MCP 서비스", "OAuth", "웹훅 알림" 같은 요청에 자동으로 쓰입니다.
+- **웹으로 읽는 에이전트**: [`llms.txt`](llms.txt)가 문서 색인입니다.
+
 ## 개발
 
 ```sh

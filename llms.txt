@@ -5,7 +5,7 @@
 Install: hkaimcp is NOT on the npm registry; `npm install hkaimcp` fails with 404. Install the GitHub Release tarball:
 `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.1/hkaimcp-0.2.1.tgz` (newer versions: https://github.com/tkfka1/hkaimcp/releases).
 
-New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && npm install`. The template is Hono + `@modelcontextprotocol/sdk` + hkaimcp + hkaiservice UI + node:sqlite + Dockerfile, and runs TypeScript directly (no build). Replace the example "notes" feature; keep OAuth, API keys and notifications.
+New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && npm install`. The template is Hono + `@modelcontextprotocol/sdk` + hkaimcp + hkaiservice UI + node:sqlite, and runs TypeScript directly (no build). Replace the example "notes" feature; keep OAuth, API keys and notifications.
 
 ## Start here
 

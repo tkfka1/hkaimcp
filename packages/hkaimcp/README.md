@@ -53,7 +53,7 @@ const oauth = createOAuthServer({
 });
 
 // 1. OAuth 경로(/.well-known/*, /register, /authorize, /token, /revoke)
-//    clientAddress를 주면 IP별 횟수 제한이 걸립니다(MCP SDK 기본값과 같음). 프록시 뒤라면 프록시가 넣는 헤더에서 읽으세요.
+//    clientAddress(접속 IP)를 주면 IP별 횟수 제한이 걸립니다(MCP SDK 기본값과 같음).
 app.use('*', async (c, next) => (await oauth.handle(c.req.raw, { clientAddress })) ?? next());
 
 // 2. MCP: 토큰 확인, 없으면 클라이언트가 OAuth를 시작하도록 401
@@ -99,7 +99,7 @@ if (outcome === 'retry') scheduleAt(Date.now() + retryDelay(attempts));
 - `public` 정책(기본): HTTPS, 포트 없는 공개 호스트명만 받습니다. DNS 응답 중 **하나라도** 사설·루프백·링크 로컬·클라우드 메타데이터 주소면 거절합니다.
 - 확인한 IP로만 연결해서 확인과 연결 사이에 DNS가 바뀌어도(DNS rebinding) 안전합니다.
 - 8초 제한시간, 응답 4KB 상한.
-- 내 컴퓨터에서 도는 앱은 `{ policy: 'local' }`을 씁니다. 사설망(NAS, Tailscale)과 사설망 안의 HTTP를 허용하고, 루프백과 메타데이터는 계속 막습니다.
+- 내 컴퓨터에서 도는 앱은 `{ policy: 'local' }`을 씁니다. 사설망 주소와 사설망 안의 HTTP를 허용하고, 루프백과 메타데이터는 계속 막습니다.
 
 ### MCP events (OpenAI dots)
 

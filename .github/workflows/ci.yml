@@ -31,8 +31,8 @@ jobs:
       - run: npm run build -w hkaimcp
       - run: npm test -w hkaimcp
 
-  template-docker:
-    name: Template image (degit copy)
+  template:
+    name: Template (degit copy) with this library
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -42,4 +42,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -w hkaimcp
-      - run: ./scripts/template-docker-smoke.sh
+      - run: ./scripts/template-check.sh

@@ -15,7 +15,6 @@ hkyo 서비스(kongroo-dot, hkwallet, 등용문 등)를 새로 만들거나 크�
 | DB          | 혼자 쓰거나 내 컴퓨터에서 도는 앱: `node:sqlite` / 여러 사용자가 쓰는 호스팅 서비스: **PostgreSQL** |                                                                                  |
 | lint·format | **Biome** 하나                                                                                      | ESLint + Prettier 둘을 하나로                                                    |
 | 테스트      | `node --test`, 실제 서버와 공식 MCP 클라이언트로                                                    |                                                                                  |
-| 배포        | `node:24-bookworm-slim` Dockerfile, 기존 helm chart                                                 |                                                                                  |
 
 ## 예외
 

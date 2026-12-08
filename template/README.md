@@ -23,7 +23,7 @@ npm run dev            # http://localhost:8787
 | **보관** | 30일 지난 이벤트·전송 기록과 만료된 dots 구독은 매시간 지웁니다 |
 | **화면** | hkaiservice 셸(왼쪽 메뉴, 다크 모드, 모바일). 빌드 없는 HTML + JS |
 | **저장소** | `node:sqlite` 파일 하나 (`DATA_DIR/app.db`) |
-| **배포** | `Dockerfile` (Node 24가 TypeScript를 바로 실행, 빌드 단계 없음) |
+| **실행** | `npm start` 하나. Node 24가 TypeScript를 바로 실행(빌드 없음) |
 
 예시 기능은 **메모**입니다. `src/notes.ts`, `src/mcp.ts`의 메모 도구, 화면의 메모 탭을 내 서비스 기능으로 바꾸세요.
 
@@ -46,6 +46,11 @@ test/         실제 서버 + 공식 MCP SDK 클라이언트로 하는 테스트
 
 ## 에이전트 연결
 
+| 쓰는 곳 | 필요한 것 |
+| --- | --- |
+| Codex, Claude Code (내 컴퓨터) | 없음. `http://localhost:8787/mcp` 그대로 연결 |
+| Grok Bot, ChatGPT(dots), Meta Muse (클라우드에서 접속) | 밖에서 닿는 HTTPS 주소 하나 |
+
 | 클라이언트 | 방법 |
 | --- | --- |
 | Grok Bot | 커넥터에 `https://<내 주소>/mcp`를 추가하면 승인 화면이 열립니다. 알림은 봇이 `prepare_grok_webhook` → 루틴 `set_sender_secret` → `test_notification_webhook` 순서로 직접 설정합니다 |
@@ -64,21 +69,10 @@ test/         실제 서버 + 공식 MCP SDK 클라이언트로 하는 테스트
 | `PORT` | `8787` | |
 | `DATA_DIR` | `./data` | SQLite 파일 위치 |
 | `SERVICE_NAME` | `내 MCP 서비스` | 화면과 에이전트에게 보이는 이름 |
-| `TRUST_PROXY` | `false` | 프록시(Cloudflare, Istio, Caddy) 뒤라면 `true`: 접속 IP를 `CF-Connecting-IP`·`X-Forwarded-For`에서 읽습니다. 바로 접속받을 때 켜면 IP를 속여 횟수 제한을 피할 수 있습니다 |
-| `WEBHOOK_POLICY` | `public` | `public`: 공개 HTTPS 웹훅만. `local`: 사설망(NAS, Tailscale)도 허용 — 내 컴퓨터에서 돌릴 때 |
+| `TRUST_PROXY` | `false` | 프록시 뒤에서 실행할 때만 `true` (접속 IP를 프록시 헤더에서 읽음) |
+| `WEBHOOK_POLICY` | `public` | `public`: 공개 HTTPS 웹훅만. `local`: 사설망 주소도 허용 — 내 컴퓨터에서 돌릴 때 |
 
 토큰 앞글자(`app_at_…`, `app_key_…`)는 `src/config.ts`의 `tokenPrefix`에서 서비스 이름으로 바꾸세요.
-
-## 배포
-
-```sh
-docker build -t my-service .
-docker run -p 8787:8787 -v my-service-data:/data \
-  -e PUBLIC_URL=https://my-service.example.com -e OWNER_PASSWORD=... my-service
-```
-
-HTTPS 리버스 프록시(Cloudflare, Istio, Caddy 등) 뒤에 두고 `TRUST_PROXY=true`를 주세요. 외부 에이전트(Grok Bot 등)가 `/mcp`와 OAuth 경로
-(`/.well-known/*`, `/authorize`, `/token`, `/register`, `/revoke`)에 닿아야 합니다. 앞단에 Cloudflare Access를 쓰면 이 경로는 Access에서 빼세요.
 
 ## 확인
 

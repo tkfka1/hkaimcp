@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Template: removed the Dockerfile and deployment notes; it runs with `npm start`. README has a short table of what each agent needs to connect.
+- CI checks the template (a degit copy) against this checkout's library by installing, testing and starting it.
+
 ## 0.2.1
 
 - `hkaimcp/oauth`: per-address rate limits on `/register`, `/authorize`, `/token` and `/revoke`, with the MCP SDK's defaults

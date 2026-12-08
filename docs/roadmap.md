@@ -6,7 +6,7 @@
 | ---- | ---------------------------------------------------------------------------------------------------------------- | ------------- |
 | 1    | 웹훅 전송, SSRF 방어, 재시도 판단, Grok·Standard Webhooks 서명, 공급자, MCP events                               | 0.1 완료      |
 | 2    | OAuth 2.1 인가 서버(`hkaimcp/oauth`): 메타데이터, DCR, PKCE, refresh 회전, 폐기, SQLite 저장소                   | 0.2 완료      |
-| 3    | 서비스 템플릿: Hono + MCP + OAuth 승인 화면 + 알림(Grok·Paseo·Discord·dots·Muse) + hkaiservice 화면 + Dockerfile | 0.2 완료      |
+| 3    | 서비스 템플릿: Hono + MCP + OAuth 승인 화면 + 알림(Grok·Paseo·Discord·dots·Muse) + hkaiservice 화면 | 0.2 완료      |
 | 4    | 각 서비스에 적용: 등용문 → donot → hkwallet(TS 이전) → kongroo-dot                                               | 서비스별 진행 |
 | 5    | 템플릿의 알림 도구를 라이브러리로 (`registerNotificationTools(server, …)`)                                       | 예정          |
 | 6    | OAuth Client ID Metadata Documents (MCP 2025-11-25), PostgreSQL 저장소                                           | 예정          |

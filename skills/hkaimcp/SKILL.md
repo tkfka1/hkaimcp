@@ -39,6 +39,8 @@ Check https://github.com/tkfka1/hkaimcp/releases for a newer version and use its
 - The consent page must not send CSP `form-action`: browsers apply it to the redirect back to the agent and block the approval.
 - The consent POST must check `Origin` and the signed-in owner before calling `approve`.
 - `issuer` must be an origin without a path; `resource` is the full MCP URL.
+- Check webhook URLs when saving them (`parseCallbackUrl` + `resolveDestination`), not only on send.
+- Tests: `postWebhook` refuses loopback. Point a test at a local receiver with `{ lookup: async () => [{ address: '93.184.215.14', family: 4 }], transport: (req, signal) => nodeTransport({ ...req, destination: { address: '127.0.0.1', family: 4 } }, signal) }` (or `policy: 'local'` with a private address). See template/test/helpers.ts.
 - Webhook policy: `public` for hosted services (HTTPS, public addresses only), `local` for apps on the user's machine.
 - Grok Bot: the service creates the key (`grok.generateSecret()`); the bot stores it with the routine's `set_sender_secret`; switch to a new routine or key only after a test delivery gets 2xx.
 - OpenAI dots: verify the callback with `verifyCallback` before saving a subscription; map failures to JSON-RPC `-32015` with `{ reason }`.

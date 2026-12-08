@@ -36,4 +36,6 @@ New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && n
 - Do not re-implement OAuth, webhook signing or URL safety checks; use hkaimcp.
 - Never `fetch` a user-supplied webhook URL directly; use `postWebhook` (or the template's notifier).
 - Register MCP tools only for the scopes the caller has (`read` / `write`), with `annotations`.
+- Check webhook URLs when they are saved (`parseCallbackUrl` + `resolveDestination`), not only when sending, so a bad URL fails right away.
+- Testing: `postWebhook` always refuses loopback, so a test receiver on 127.0.0.1 needs options: `lookup` returning a public (or, with `policy: 'local'`, private) address, and `transport` that calls `nodeTransport` with `destination: { address: '127.0.0.1', family: 4 }`. See template/test/helpers.ts.
 - Run `npm run check` (lint, typecheck, tests) before finishing.

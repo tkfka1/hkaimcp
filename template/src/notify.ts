@@ -118,6 +118,10 @@ export function createNotifier(db: DatabaseSync, options: NotifierOptions) {
         previous_until = CASE WHEN targets.secret <> excluded.secret THEN ? ELSE targets.previous_until END,
         secret = excluded.secret, verified_at = excluded.verified_at, expires_at = excluded.expires_at`),
     removeSub: db.prepare("DELETE FROM targets WHERE id = ? AND provider = 'mcp-events' AND subscriber = ?"),
+    purgeEvents: db.prepare(
+      "DELETE FROM events WHERE created_at < ? AND id NOT IN (SELECT event_id FROM deliveries WHERE state = 'queued')",
+    ),
+    purgeSubs: db.prepare("DELETE FROM targets WHERE provider = 'mcp-events' AND expires_at <= ?"),
   };
 
   const send = async (
@@ -314,6 +318,16 @@ export function createNotifier(db: DatabaseSync, options: NotifierOptions) {
       const sub = parseSubscribeParams(params, { names: eventNames, policy: options.policy, requireSecret: false });
       q.removeSub.run(subscriptionId(subscriber, sub.url, sub.name), subscriber);
       return {};
+    },
+
+    /**
+     * Drop events (and their delivery records) older than `days`, and expired MCP events subscriptions.
+     * Events still waiting for a retry are kept. Runs hourly from main.ts.
+     */
+    purge(days = 30) {
+      const removed = q.purgeEvents.run(iso(Date.now() - days * 86_400_000)).changes;
+      q.purgeSubs.run(Date.now());
+      return Number(removed);
     },
 
     /** For polling clients (Meta Muse scheduled tasks): unread events, oldest first. */

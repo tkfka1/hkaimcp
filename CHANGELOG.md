@@ -6,6 +6,9 @@
   (20 registrations an hour; 100 authorizations, 50 token and 50 revoke calls per 15 minutes). Pass the caller's address:
   `oauth.handle(request, { clientAddress })`. Over the limit: `429 too_many_requests` with `Retry-After`. Tune with
   `rateLimits`, or turn off with `rateLimits: false`. Without a `clientAddress` nothing is limited, as in 0.2.0.
+- Template: rate limits use the socket address, or proxy headers only with `TRUST_PROXY=true` (before, a faked
+  `X-Forwarded-For` got around the login brake). Events and delivery records older than 30 days and expired MCP events
+  subscriptions are removed hourly.
 
 ## 0.2.0
 

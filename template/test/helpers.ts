@@ -9,7 +9,10 @@ import { openDatabase } from '../src/db.ts';
 export const PASSWORD = 'correct horse battery staple';
 
 /** Start the real app on a random port with an in-memory database. */
-export async function startApp(post: { transport: Transport; lookup: () => Promise<{ address: string; family: 4 }[]> }) {
+export async function startApp(
+  post: { transport: Transport; lookup: () => Promise<{ address: string; family: 4 }[]> },
+  options: { trustProxy?: boolean } = {},
+) {
   const db = openDatabase(':memory:');
   let port = 0;
   const config = (): Config => ({
@@ -19,11 +22,16 @@ export async function startApp(post: { transport: Transport; lookup: () => Promi
     dataDir: ':memory:',
     serviceName: '테스트 서비스',
     webhookPolicy: 'local',
+    trustProxy: options.trustProxy ?? false,
     tokenPrefix: 'app',
   });
   // The port is only known after listening, and the app needs it for its URLs; bind first, then build.
   let built: ReturnType<typeof createApp> | undefined;
-  const server = serve({ fetch: (request) => (built as ReturnType<typeof createApp>).app.fetch(request), port: 0, hostname: '127.0.0.1' });
+  const server = serve({
+    fetch: (request, env) => (built as ReturnType<typeof createApp>).app.fetch(request, env),
+    port: 0,
+    hostname: '127.0.0.1',
+  });
   await new Promise<void>((resolve) => server.once('listening', resolve));
   port = (server.address() as AddressInfo).port;
   built = createApp(config(), db, { post: { policy: 'local', ...post } });

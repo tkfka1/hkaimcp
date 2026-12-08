@@ -8,7 +8,10 @@ const db = openDatabase(config.dataDir);
 const { app, notifier, oauth } = createApp(config, db);
 
 notifier.start();
-const purge = setInterval(() => void oauth.purge(), 60 * 60_000);
+const purge = setInterval(() => {
+  void oauth.purge();
+  notifier.purge();
+}, 60 * 60_000);
 
 const server = serve({ fetch: app.fetch, port: config.port }, ({ port }) => {
   console.log(`${config.serviceName} on http://localhost:${port} (public ${config.publicUrl}, MCP ${config.publicUrl}/mcp)`);

@@ -9,6 +9,11 @@ export interface Config {
   dataDir: string;
   serviceName: string;
   webhookPolicy: AddressPolicy;
+  /**
+   * Read the client address from proxy headers (CF-Connecting-IP, then the first X-Forwarded-For).
+   * Turn on only behind a proxy that sets them; otherwise anyone can fake their address and dodge rate limits.
+   */
+  trustProxy: boolean;
   /** Prefix of every token this service issues (`app_at_…`, `app_key_…`). Rename it for your service. */
   tokenPrefix: string;
 }
@@ -27,6 +32,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: resolve(env.DATA_DIR ?? './data'),
     serviceName: env.SERVICE_NAME ?? '내 MCP 서비스',
     webhookPolicy: policy,
+    trustProxy: env.TRUST_PROXY === 'true' || env.TRUST_PROXY === '1',
     tokenPrefix: 'app',
   };
 }

@@ -36,7 +36,7 @@ tkfka1/hkaimcp 템플릿으로 <무엇을 하는> MCP 서비스를 만들어 줘
 
 ```text
 이 서비스의 MCP 연결 부분을 hkaimcp로 바꿔 줘. 먼저 https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt 를 읽어.
-- hkaimcp는 npm에 없어. `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.0/hkaimcp-0.2.0.tgz`로 설치해.
+- hkaimcp는 npm에 없어. `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.1/hkaimcp-0.2.1.tgz`로 설치해.
 - 직접 만든 OAuth, 웹훅 서명·전송, 내부 주소 차단 코드가 있으면 hkaimcp의 oauth, webhooks, providers, events로 바꿔. 없는 기능을 새로 넣지는 마.
 - MCP 주소, 권한 이름, 토큰 형식, 알림 본문처럼 이미 연결된 에이전트가 기대하는 것은 바꾸지 마.
 - 바꾸기 전과 후에 테스트를 돌려서 결과를 보여 줘.

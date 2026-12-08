@@ -12,7 +12,7 @@ Docs index: https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt — r
 hkaimcp is not on npm. `npm install hkaimcp` returns 404. Use the GitHub Release tarball:
 
 ```sh
-npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.0/hkaimcp-0.2.0.tgz
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.2.1/hkaimcp-0.2.1.tgz
 ```
 
 Check https://github.com/tkfka1/hkaimcp/releases for a newer version and use its URL.

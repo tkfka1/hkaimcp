@@ -19,7 +19,8 @@ npm run dev            # http://localhost:8787
 | **OAuth 2.1** | Grok Bot, ChatGPT(dots), Meta Muse, Claude가 MCP 주소만으로 연결합니다. 등록(DCR), PKCE, 승인 화면, 권한(read/write) 선택, refresh 회전, 연결 끊기 |
 | **연결 키** | OAuth가 없는 도구(Codex CLI, Claude Code, Paseo)용 고정 Bearer 키 |
 | **알림** | Grok Bot 루틴(서명 키 교체 포함), Paseo Hub·Bearer 웹훅, Discord, OpenAI dots(MCP events 구독), Meta Muse(예약 작업이 `list_unread_activity` 호출). 재시도, 실패 목록, 다시 보내기 |
-| **보안** | SSRF 방어(사설망·메타데이터 차단, DNS 고정), 토큰은 해시로만 저장, 승인·쓰기 요청은 같은 Origin만, CSP |
+| **보안** | SSRF 방어(사설망·메타데이터 차단, DNS 고정), 토큰은 해시로만 저장, 승인·쓰기 요청은 같은 Origin만, CSP, IP별 횟수 제한(로그인, OAuth 등록·토큰) |
+| **보관** | 30일 지난 이벤트·전송 기록과 만료된 dots 구독은 매시간 지웁니다 |
 | **화면** | hkaiservice 셸(왼쪽 메뉴, 다크 모드, 모바일). 빌드 없는 HTML + JS |
 | **저장소** | `node:sqlite` 파일 하나 (`DATA_DIR/app.db`) |
 | **배포** | `Dockerfile` (Node 24가 TypeScript를 바로 실행, 빌드 단계 없음) |
@@ -63,6 +64,7 @@ test/         실제 서버 + 공식 MCP SDK 클라이언트로 하는 테스트
 | `PORT` | `8787` | |
 | `DATA_DIR` | `./data` | SQLite 파일 위치 |
 | `SERVICE_NAME` | `내 MCP 서비스` | 화면과 에이전트에게 보이는 이름 |
+| `TRUST_PROXY` | `false` | 프록시(Cloudflare, Istio, Caddy) 뒤라면 `true`: 접속 IP를 `CF-Connecting-IP`·`X-Forwarded-For`에서 읽습니다. 바로 접속받을 때 켜면 IP를 속여 횟수 제한을 피할 수 있습니다 |
 | `WEBHOOK_POLICY` | `public` | `public`: 공개 HTTPS 웹훅만. `local`: 사설망(NAS, Tailscale)도 허용 — 내 컴퓨터에서 돌릴 때 |
 
 토큰 앞글자(`app_at_…`, `app_key_…`)는 `src/config.ts`의 `tokenPrefix`에서 서비스 이름으로 바꾸세요.
@@ -75,7 +77,7 @@ docker run -p 8787:8787 -v my-service-data:/data \
   -e PUBLIC_URL=https://my-service.example.com -e OWNER_PASSWORD=... my-service
 ```
 
-HTTPS 리버스 프록시(Cloudflare, Istio, Caddy 등) 뒤에 두세요. 외부 에이전트(Grok Bot 등)가 `/mcp`와 OAuth 경로
+HTTPS 리버스 프록시(Cloudflare, Istio, Caddy 등) 뒤에 두고 `TRUST_PROXY=true`를 주세요. 외부 에이전트(Grok Bot 등)가 `/mcp`와 OAuth 경로
 (`/.well-known/*`, `/authorize`, `/token`, `/register`, `/revoke`)에 닿아야 합니다. 앞단에 Cloudflare Access를 쓰면 이 경로는 Access에서 빼세요.
 
 ## 확인

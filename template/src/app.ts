@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { createOAuthServer, type PostOptions, sqliteStore } from 'hkaimcp';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { createApiKeys, createSessions } from './auth.ts';
 import type { Config } from './config.ts';
@@ -44,8 +45,21 @@ export function createApp(config: Config, db: DatabaseSync, options: { post?: Po
     c.header('Referrer-Policy', 'same-origin');
   });
 
-  // OAuth: metadata, registration, authorize, token, revoke.
-  app.use('*', async (c, next) => (await oauth.handle(c.req.raw)) ?? next());
+  // Who is calling, for rate limits. Proxy headers count only when TRUST_PROXY is on.
+  const clientAddress = (c: Context): string => {
+    if (config.trustProxy) {
+      const forwarded = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+      if (forwarded) return forwarded;
+    }
+    try {
+      return getConnInfo(c).remote.address ?? 'unknown';
+    } catch {
+      return 'unknown'; // not running on @hono/node-server (e.g. app.fetch in a unit test)
+    }
+  };
+
+  // OAuth: metadata, registration, authorize, token, revoke. Rate limited per address.
+  app.use('*', async (c, next) => (await oauth.handle(c.req.raw, { clientAddress: clientAddress(c) })) ?? next());
 
   // MCP over Streamable HTTP, stateless: one server per request, JSON responses.
   app.all('/mcp', bodyLimit({ maxSize: 1024 * 1024 }), async (c) => {
@@ -68,8 +82,6 @@ export function createApp(config: Config, db: DatabaseSync, options: { post?: Po
   });
 
   // Sign-in for the owner.
-  const clientAddress = (c: { req: { header: (name: string) => string | undefined } }) =>
-    c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'direct';
   const safeNext = (value: unknown) => (typeof value === 'string' && /^\/(?![/\\])/.test(value) ? value : '/');
   const html = (body: string, status: 200 | 400 | 403 | 404 | 429 = 200, csp = PAGE_CSP) =>
     new Response(body, {

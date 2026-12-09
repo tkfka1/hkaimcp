@@ -10,4 +10,13 @@ export {
 } from './server.ts';
 export { sqliteStore } from './sqlite.ts';
 export { type Grant, memoryStore, type OAuthClient, type OAuthStore, type PendingAuthorization, type TokenUpdate } from './store.ts';
-export { bearerToken, constantTimeEqual, generateToken, hashToken, isToken, pkceChallenge } from './tokens.ts';
+export {
+  bearerToken,
+  constantTimeEqual,
+  generateToken,
+  hashToken,
+  isToken,
+  pkceChallenge,
+  type TokenFormat,
+  tokenFormat,
+} from './tokens.ts';

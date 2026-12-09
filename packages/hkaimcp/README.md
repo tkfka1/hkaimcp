@@ -71,6 +71,8 @@ const redirectTo = await oauth.approve(requestId, { subject: userId, scopes: ['r
 - 코드 재사용, 다른 클라이언트의 코드·refresh token, 동시 refresh 중 하나만 성공 — 모두 테스트로 확인합니다.
 - 승인 화면에 CSP `form-action`을 걸지 마세요. 브라우저가 승인 뒤 에이전트로 가는 redirect에도 적용해 막습니다.
 - `oauth.grants(subject)`, `oauth.revokeGrant(subject, id)`로 연결된 앱을 보여 주고 끊습니다.
+- 이미 운영 중인 OAuth를 옮길 때: `tokenFormats`로 기존 토큰 형식(`ko_` 등)을 유지하고, 기존 표를 읽는 `OAuthStore`를 만들면
+  연결된 클라이언트가 끊기지 않습니다. `authMethods`로 받을 클라이언트 인증 방식을 제한합니다.
 - `offline_access`를 요청해도 받습니다. 권한 목록에는 나오지 않고 grant에만 남습니다.
 - 횟수 제한: 등록 시간당 20회, authorize 15분당 100회, token·revoke 15분당 50회(IP별). 넘으면 `429`와 `Retry-After`.
   `rateLimits`로 바꾸거나 `false`로 끕니다. 메모리에 세므로 프로세스마다 따로이고 재시작하면 초기화됩니다.

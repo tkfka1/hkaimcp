@@ -3,7 +3,7 @@ import { detectClient } from '../providers/index.ts';
 import { createRateLimiter, defaultRateLimits, type Limit, type LimitedEndpoint } from './rate-limit.ts';
 import { isValidRedirectUri, redirectKind, redirectLabel } from './redirect.ts';
 import type { Grant, OAuthClient, OAuthStore, PendingAuthorization } from './store.ts';
-import { bearerToken, constantTimeEqual, generateToken, hashToken, isToken, pkceChallenge } from './tokens.ts';
+import { bearerToken, constantTimeEqual, hashToken, pkceChallenge, tokenFormat } from './tokens.ts';
 
 export interface OAuthServerOptions {
   /** Origin of the host that serves `/mcp` and the OAuth endpoints, e.g. `https://mcp.example.com`. */
@@ -19,6 +19,11 @@ export interface OAuthServerOptions {
   store: OAuthStore;
   /** Token prefix, e.g. `hkm` → `hkm_at_…`. Letters and digits only. */
   tokenPrefix?: string;
+  /**
+   * Full prefixes per token kind, to keep the token format a service already issued (e.g. `{ access: 'ko_',
+   * refresh: 'kr_', code: 'kc_' }`), so moving onto hkaimcp does not disconnect anyone. Overrides `tokenPrefix`.
+   */
+  tokenFormats?: { access?: string; refresh?: string; code?: string; clientSecret?: string };
   resourceName?: string;
   /** Redirect URIs on these origins are refused (your web and MCP origins are added automatically). */
   blockedRedirectOrigins?: string[];
@@ -30,6 +35,8 @@ export interface OAuthServerOptions {
    * Applies only when `handle` is given a `clientAddress`. `false` turns limits off.
    */
   rateLimits?: false | Partial<Record<LimitedEndpoint, Limit | false>>;
+  /** Client authentication methods registration accepts. Default: none, client_secret_post, client_secret_basic. */
+  authMethods?: Array<'none' | 'client_secret_post' | 'client_secret_basic'>;
   /** Unix seconds; for tests. */
   now?: () => number;
 }
@@ -123,12 +130,21 @@ export function createOAuthServer(options: OAuthServerOptions) {
   const resourcePath = new URL(resource).pathname;
   const prefix = options.tokenPrefix ?? 'hkm';
   if (!/^[a-z0-9]{1,16}$/i.test(prefix)) throw new Error('tokenPrefix must be 1 to 16 letters or digits');
+  const formats = {
+    access: tokenFormat(options.tokenFormats?.access ?? `${prefix}_at_`),
+    refresh: tokenFormat(options.tokenFormats?.refresh ?? `${prefix}_rt_`),
+    code: tokenFormat(options.tokenFormats?.code ?? `${prefix}_ac_`),
+    clientSecret: tokenFormat(options.tokenFormats?.clientSecret ?? `${prefix}_cs_`),
+  };
   const supported = Object.keys(options.scopes);
   const defaults = options.defaultScopes ?? supported;
   const { store } = options;
   const accessTtl = options.accessTokenTtlSec ?? 3600;
   const refreshTtl = options.refreshTokenTtlSec ?? 30 * 24 * 3600;
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
+  const authMethods = options.authMethods ?? ['none', 'client_secret_post', 'client_secret_basic'];
+  // RFC 7591's default is client_secret_basic; a service that does not accept it gets client_secret_post.
+  const defaultAuthMethod = authMethods.includes('client_secret_basic') ? 'client_secret_basic' : 'client_secret_post';
   const limiter =
     options.rateLimits === false ? undefined : createRateLimiter({ ...defaultRateLimits, ...options.rateLimits }, () => now() * 1000);
   const limited: Record<string, LimitedEndpoint> = {
@@ -159,8 +175,8 @@ export function createOAuthServer(options: OAuthServerOptions) {
     response_modes_supported: ['query'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
-    revocation_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+    token_endpoint_auth_methods_supported: authMethods,
+    revocation_endpoint_auth_methods_supported: authMethods,
     authorization_response_iss_parameter_supported: true,
   };
 
@@ -207,9 +223,9 @@ export function createOAuthServer(options: OAuthServerOptions) {
     if (!Array.isArray(uris) || uris.length < 1 || uris.length > 5 || !uris.every((uri) => isValidRedirectUri(uri, blocked))) {
       throw new OAuthError('invalid_redirect_uri', 'Use 1 to 5 HTTPS, loopback (http://127.0.0.1, localhost) or app-scheme redirect URIs');
     }
-    const authMethod = body.token_endpoint_auth_method ?? 'client_secret_basic';
-    if (authMethod !== 'none' && authMethod !== 'client_secret_post' && authMethod !== 'client_secret_basic') {
-      throw new OAuthError('invalid_client_metadata', 'token_endpoint_auth_method must be none, client_secret_post or client_secret_basic');
+    const authMethod = (body.token_endpoint_auth_method ?? defaultAuthMethod) as OAuthClient['authMethod'];
+    if (!authMethods.includes(authMethod)) {
+      throw new OAuthError('invalid_client_metadata', `token_endpoint_auth_method must be one of ${authMethods.join(', ')}`);
     }
     const grantTypes = body.grant_types ?? ['authorization_code', 'refresh_token'];
     if (!Array.isArray(grantTypes) || !grantTypes.every((type) => type === 'authorization_code' || type === 'refresh_token')) {
@@ -221,7 +237,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
     }
     const scope = typeof body.scope === 'string' ? (parseScopes(body.scope)?.join(' ') ?? null) : null;
     const name = typeof body.client_name === 'string' ? body.client_name.slice(0, 100) : null;
-    const secret = authMethod === 'none' ? null : generateToken(prefix, 'cs');
+    const secret = authMethod === 'none' ? null : formats.clientSecret.generate();
     const client: OAuthClient = {
       id: randomUUID(),
       secretHash: secret && hashToken(secret),
@@ -309,17 +325,19 @@ export function createOAuthServer(options: OAuthServerOptions) {
       id = decodeURIComponent(decoded.slice(0, colon));
       secret = decodeURIComponent(decoded.slice(colon + 1));
     }
+    // RFC 6749 5.2: 401 when the client authenticated with the Authorization header, otherwise 400 (as the MCP SDK does).
+    const status = basic ? 401 : 400;
     const client = id && /^[0-9a-f-]{36}$/.test(id) ? await store.getClient(id) : undefined;
-    if (!client) throw new OAuthError('invalid_client', 'Unknown client', 401);
+    if (!client) throw new OAuthError('invalid_client', 'Unknown client', status);
     if (client.secretHash && !(secret && constantTimeEqual(hashToken(secret), client.secretHash))) {
-      throw new OAuthError('invalid_client', 'Client authentication failed', 401);
+      throw new OAuthError('invalid_client', 'Client authentication failed', status);
     }
     return client;
   }
 
   async function issue(grant: Omit<Grant, 'accessHash' | 'accessExpiresAt' | 'refreshHash' | 'refreshExpiresAt'>, rotateFrom?: string) {
-    const accessToken = generateToken(prefix, 'at');
-    const refreshToken = generateToken(prefix, 'rt');
+    const accessToken = formats.access.generate();
+    const refreshToken = formats.refresh.generate();
     const tokens = {
       accessHash: hashToken(accessToken),
       accessExpiresAt: now() + accessTtl,
@@ -354,16 +372,24 @@ export function createOAuthServer(options: OAuthServerOptions) {
     if (grantType === 'authorization_code') {
       const code = params.get('code') ?? '';
       const verifier = params.get('code_verifier') ?? '';
-      if (!isToken(code, prefix, 'ac')) throw new OAuthError('invalid_grant', 'Invalid authorization code');
-      const pending = await store.consumeCode(hashToken(code));
-      if (!pending || pending.clientId !== client.id || pending.expiresAt <= now() || !pending.subject || !pending.grantedScopes) {
-        throw new OAuthError('invalid_grant', 'Authorization code expired or already used');
-      }
-      const redirectUri = params.get('redirect_uri') ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
-      if (redirectUri !== pending.redirectUri) throw new OAuthError('invalid_grant', 'redirect_uri does not match');
-      if (!verifierPattern.test(verifier) || !constantTimeEqual(pkceChallenge(verifier), pending.codeChallenge)) {
-        throw new OAuthError('invalid_grant', 'PKCE verification failed');
-      }
+      if (!formats.code.matches(code)) throw new OAuthError('invalid_grant', 'Invalid authorization code');
+      const codeHash = hashToken(code);
+      type Approved = PendingAuthorization & { subject: string; grantedScopes: string[] };
+      const check = (pending: PendingAuthorization | undefined): Approved => {
+        if (!pending || pending.clientId !== client.id || pending.expiresAt <= now() || !pending.subject || !pending.grantedScopes) {
+          throw new OAuthError('invalid_grant', 'Authorization code expired or already used');
+        }
+        const redirectUri = params.get('redirect_uri') ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
+        if (redirectUri !== pending.redirectUri) throw new OAuthError('invalid_grant', 'redirect_uri does not match');
+        if (!verifierPattern.test(verifier) || !constantTimeEqual(pkceChallenge(verifier), pending.codeChallenge)) {
+          throw new OAuthError('invalid_grant', 'PKCE verification failed');
+        }
+        return pending as Approved;
+      };
+      // With findCode, a wrong verifier or client is refused before the code is used up (as the MCP SDK does),
+      // so the real client can still exchange it. consumeCode then makes the exchange single-use.
+      if (store.findCode) check(await store.findCode(codeHash));
+      const pending = check(await store.consumeCode(codeHash));
       return issue({
         id: randomUUID(),
         clientId: client.id,
@@ -379,7 +405,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
 
     if (grantType === 'refresh_token') {
       const refresh = params.get('refresh_token') ?? '';
-      if (!isToken(refresh, prefix, 'rt')) throw new OAuthError('invalid_grant', 'Invalid refresh token');
+      if (!formats.refresh.matches(refresh)) throw new OAuthError('invalid_grant', 'Invalid refresh token');
       const hash = hashToken(refresh);
       const grant = await store.findGrantByRefresh(hash);
       if (!grant || grant.clientId !== client.id || grant.refreshExpiresAt <= now() || grant.resource !== resource) {
@@ -402,9 +428,9 @@ export function createOAuthServer(options: OAuthServerOptions) {
     const client = await authenticateClient(params, request);
     const value = params.get('token') ?? '';
     const hash = hashToken(value);
-    const grant = isToken(value, prefix, 'at')
+    const grant = formats.access.matches(value)
       ? await store.findGrantByAccess(hash)
-      : isToken(value, prefix, 'rt')
+      : formats.refresh.matches(value)
         ? await store.findGrantByRefresh(hash)
         : undefined;
     if (grant && grant.clientId === client.id) await store.deleteGrant(grant.id);
@@ -485,7 +511,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
       if (!chosen.length || chosen.some((scope) => !asked.includes(scope)))
         throw new Error('Approved scopes must be a non-empty subset of the request');
       const scopes = request.scopes.includes(OFFLINE) ? [...chosen, OFFLINE] : chosen;
-      const code = generateToken(prefix, 'ac');
+      const code = formats.code.generate();
       const stored = await store.approvePending(id, {
         codeHash: hashToken(code),
         subject: approval.subject,
@@ -512,7 +538,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
     /** Check `Authorization: Bearer <access token>`. Returns `undefined` for a missing, unknown or expired token. */
     async authenticate(authorization: string | null | undefined): Promise<AccessInfo | undefined> {
       const value = bearerToken(authorization);
-      if (!value || !isToken(value, prefix, 'at')) return undefined;
+      if (!value || !formats.access.matches(value)) return undefined;
       const grant = await store.findGrantByAccess(hashToken(value));
       if (!grant || grant.accessExpiresAt <= now() || grant.resource !== resource) return undefined;
       return {

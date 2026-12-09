@@ -5,7 +5,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, before, describe, it } from 'node:test';
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { createOAuthServer, memoryStore, type OAuthServer, type OAuthStore, pkceChallenge, sqliteStore } from '../src/oauth/index.ts';
+import {
+  createOAuthServer,
+  hashToken,
+  memoryStore,
+  type OAuthServer,
+  type OAuthStore,
+  pkceChallenge,
+  sqliteStore,
+} from '../src/oauth/index.ts';
 
 const callback = 'http://127.0.0.1:47123/callback';
 
@@ -345,10 +353,21 @@ describe('OAuth endpoints and abuse cases', () => {
     let { id, code } = await begin();
     assert.equal(await ctx.oauth.approve(id, { subject: 'owner' }), undefined, 'approve twice');
     assert.deepEqual(await errorOf(await exchange(code, { code_verifier: 'y'.repeat(64) })), [400, 'invalid_grant']);
-    assert.deepEqual(await errorOf(await exchange(code)), [400, 'invalid_grant'], 'a failed attempt still uses up the code');
+    // Like the MCP SDK: a wrong verifier is refused without using the code up, so the real client still can.
+    assert.equal((await exchange(code)).status, 200);
+    assert.deepEqual(await errorOf(await exchange(code)), [400, 'invalid_grant'], 'but a used code is gone');
 
     ({ code } = await begin());
-    assert.deepEqual(await errorOf(await exchange(code, { client_secret: 'hkm_cs_wrong' })), [401, 'invalid_client']);
+    assert.deepEqual(await errorOf(await exchange(code, { client_secret: 'hkm_cs_wrong' })), [400, 'invalid_client'], 'secret in the body');
+    const viaBasic = await fetch(`${ctx.base}/token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: `Basic ${Buffer.from(`${client.client_id}:hkm_cs_wrong`).toString('base64')}`,
+      },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: verifier }),
+    });
+    assert.deepEqual([viaBasic.status, viaBasic.headers.get('www-authenticate')], [401, 'Basic realm="oauth"'], 'Basic auth');
     assert.deepEqual(await errorOf(await exchange(code, { client_id: other.client_id, client_secret: other.client_secret })), [
       400,
       'invalid_grant',
@@ -597,5 +616,110 @@ describe('offline_access', () => {
       client_secret: client.client_secret,
     });
     assert.equal(refreshed.status, 200, 'a narrowed grant can still refresh with offline_access');
+  });
+});
+
+describe('tokenFormats: keep a service’s existing token format', () => {
+  it('accepts grants issued before the move and issues new tokens in the same format', async () => {
+    const store = memoryStore();
+    const oauth = createOAuthServer({
+      issuer: 'https://m.example.com',
+      resource: 'https://m.example.com/mcp',
+      consentUrl: '/consent',
+      scopes: { kongroo: 'all' },
+      store,
+      tokenFormats: { access: 'ko_', refresh: 'kr_', code: 'kc_' },
+    });
+    // A grant written by the service's previous OAuth code: same SHA-256 hex hashes of the full token.
+    const old = { access: `ko_${'a'.repeat(43)}`, refresh: `kr_${'b'.repeat(43)}` };
+    const client = (await (
+      await oauth.handle(
+        new Request('https://m.example.com/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ redirect_uris: ['https://cursor.com/cb'], token_endpoint_auth_method: 'none' }),
+        }),
+      )
+    )?.json()) as { client_id: string };
+    const now = Math.floor(Date.now() / 1000);
+    await store.saveGrant({
+      id: crypto.randomUUID(),
+      clientId: client.client_id,
+      clientName: null,
+      redirectLabel: 'cursor.com',
+      subject: 'bot-1',
+      scopes: ['kongroo'],
+      resource: 'https://m.example.com/mcp',
+      accessHash: hashToken(old.access),
+      accessExpiresAt: now + 600,
+      refreshHash: hashToken(old.refresh),
+      refreshExpiresAt: now + 86_400,
+      createdAt: now,
+      extra: null,
+    });
+    assert.equal((await oauth.authenticate(`Bearer ${old.access}`))?.subject, 'bot-1');
+    assert.equal(await oauth.authenticate(`Bearer hkm_at_${'a'.repeat(43)}`), undefined, 'the default format is not accepted');
+
+    const refreshed = await oauth.handle(
+      new Request('https://m.example.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: old.refresh, client_id: client.client_id }),
+      }),
+    );
+    const tokens = (await refreshed?.json()) as OAuthTokens;
+    assert.match(tokens.access_token, /^ko_[A-Za-z0-9_-]{43}$/);
+    assert.match(tokens.refresh_token ?? '', /^kr_[A-Za-z0-9_-]{43}$/);
+    assert.equal(await oauth.authenticate(`Bearer ${old.access}`), undefined, 'rotated away');
+    assert.equal((await oauth.authenticate(`Bearer ${tokens.access_token}`))?.subject, 'bot-1');
+  });
+});
+
+describe('authMethods and stores without findCode', () => {
+  const base = { issuer: 'https://m.example.com', resource: 'https://m.example.com/mcp', consentUrl: '/c', scopes: { s: 'S' } };
+  const register = (oauth: OAuthServer, body: Record<string, unknown>) =>
+    oauth.handle(
+      new Request('https://m.example.com/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: ['https://a.example.com/cb'], ...body }),
+      }),
+    );
+
+  it('limits registration to the allowed methods and defaults to client_secret_post without basic', async () => {
+    const oauth = createOAuthServer({ ...base, store: memoryStore(), authMethods: ['none', 'client_secret_post'] });
+    assert.equal((await register(oauth, { token_endpoint_auth_method: 'client_secret_basic' }))?.status, 400);
+    const plain = (await (await register(oauth, {}))?.json()) as { token_endpoint_auth_method: string };
+    assert.equal(plain.token_endpoint_auth_method, 'client_secret_post');
+    assert.deepEqual(oauth.metadata.server.token_endpoint_auth_methods_supported, ['none', 'client_secret_post']);
+  });
+
+  it('a store without findCode still uses the code up on a failed attempt', async () => {
+    const { findCode: _drop, ...strict } = memoryStore();
+    const oauth = createOAuthServer({ ...base, store: strict });
+    const client = (await (await register(oauth, { token_endpoint_auth_method: 'none' }))?.json()) as { client_id: string };
+    const verifier = 'v'.repeat(43);
+    const started = await oauth.handle(
+      new Request(
+        `https://m.example.com/authorize?${new URLSearchParams({
+          client_id: client.client_id,
+          response_type: 'code',
+          code_challenge: pkceChallenge(verifier),
+          code_challenge_method: 'S256',
+        })}`,
+      ),
+    );
+    const id = new URL(started?.headers.get('location') ?? '', 'https://m.example.com').searchParams.get('request') ?? '';
+    const code = new URL((await oauth.approve(id, { subject: 'o' })) ?? '').searchParams.get('code') ?? '';
+    const exchange = (code_verifier: string) =>
+      oauth.handle(
+        new Request('https://m.example.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier, client_id: client.client_id }),
+        }),
+      );
+    assert.equal((await exchange('w'.repeat(43)))?.status, 400);
+    assert.equal((await exchange(verifier))?.status, 400, 'consumed by the failed attempt');
   });
 });

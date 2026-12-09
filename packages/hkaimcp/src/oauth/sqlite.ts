@@ -34,6 +34,7 @@ export function sqliteStore(db: DatabaseSync): OAuthStore {
     savePending: db.prepare('INSERT INTO oauth_pending (id, code_hash, expires_at, data) VALUES (?, ?, ?, ?)'),
     getPending: db.prepare('SELECT data FROM oauth_pending WHERE id = ?'),
     approvePending: db.prepare('UPDATE oauth_pending SET code_hash = ?, expires_at = ?, data = ? WHERE id = ? AND code_hash IS NULL'),
+    findCode: db.prepare('SELECT data FROM oauth_pending WHERE code_hash = ?'),
     consumeCode: db.prepare('DELETE FROM oauth_pending WHERE code_hash = ? RETURNING data'),
     deletePending: db.prepare('DELETE FROM oauth_pending WHERE id = ?'),
     saveGrant: db.prepare(
@@ -61,6 +62,7 @@ export function sqliteStore(db: DatabaseSync): OAuthStore {
       const next = { ...current, ...approval };
       return q.approvePending.run(approval.codeHash, approval.expiresAt, JSON.stringify(next), id).changes === 1;
     },
+    findCode: (codeHash) => parse<PendingAuthorization>(q.findCode.get(codeHash)),
     consumeCode: (codeHash) => parse<PendingAuthorization>(q.consumeCode.get(codeHash)),
     deletePending: (id) => void q.deletePending.run(id),
     saveGrant: (g) => void q.saveGrant.run(g.id, g.subject, g.accessHash, g.refreshHash, g.refreshExpiresAt, JSON.stringify(g)),

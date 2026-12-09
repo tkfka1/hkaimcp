@@ -9,6 +9,21 @@ export function isToken(value: string, prefix: string, kind: string): boolean {
   return value.length === prefix.length + kind.length + 45 && value.startsWith(`${prefix}_${kind}_`) && /^[A-Za-z0-9_-]+$/.test(value);
 }
 
+/** A token kind's full prefix, e.g. `hkm_at_` or (for an existing service) `ko_`. The body is 43 base64url characters. */
+export interface TokenFormat {
+  generate(): string;
+  matches(value: string): boolean;
+}
+
+export function tokenFormat(fullPrefix: string): TokenFormat {
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(fullPrefix)) throw new Error('token prefixes must be 1 to 32 letters, digits, _ or -');
+  return {
+    generate: () => `${fullPrefix}${randomBytes(32).toString('base64url')}`,
+    matches: (value) =>
+      value.length === fullPrefix.length + 43 && value.startsWith(fullPrefix) && /^[A-Za-z0-9_-]{43}$/.test(value.slice(fullPrefix.length)),
+  };
+}
+
 /** Tokens are stored only as SHA-256 hex. */
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');

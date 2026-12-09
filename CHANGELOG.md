@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+
+For services moving an existing OAuth server onto hkaimcp without disconnecting anyone (first used by kongroo-dot):
+
+- `tokenFormats: { access, refresh, code, clientSecret }`: keep the full token prefixes a service already issued
+  (e.g. `ko_`, `kr_`, `kc_`); tokens issued before the move keep working.
+- `authMethods`: limit the client authentication methods registration accepts; without `client_secret_basic` the
+  default is `client_secret_post`.
+- Optional `OAuthStore.findCode`: a wrong PKCE verifier, client or redirect is refused before the code is used up,
+  as the MCP SDK does (the built-in stores implement it).
+- A failed client authentication is 401 only with HTTP Basic, otherwise 400 (RFC 6749 5.2, as the MCP SDK does).
+
 ## 0.4.0
 
 - `hkaimcp/notify`, for services with a settings screen (first used by 등용문):

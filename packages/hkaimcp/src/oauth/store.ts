@@ -64,6 +64,11 @@ export interface OAuthStore {
     id: string,
     approval: Pick<PendingAuthorization, 'codeHash' | 'subject' | 'grantedScopes' | 'extra' | 'expiresAt'>,
   ): MaybePromise<boolean>;
+  /**
+   * Optional: the approved request with this code hash, without removing it. With it, a wrong PKCE verifier,
+   * client or redirect is refused before the code is used up.
+   */
+  findCode?(codeHash: string): MaybePromise<PendingAuthorization | undefined>;
   /** Remove and return the approved request with this code hash. */
   consumeCode(codeHash: string): MaybePromise<PendingAuthorization | undefined>;
   deletePending(id: string): MaybePromise<void>;
@@ -96,6 +101,7 @@ export function memoryStore(): OAuthStore {
       pending.set(id, { ...request, ...structuredClone(approval) });
       return true;
     },
+    findCode: (codeHash) => copy([...pending.values()].find((request) => request.codeHash === codeHash)),
     consumeCode(codeHash) {
       for (const [id, request] of pending) {
         if (request.codeHash === codeHash) {

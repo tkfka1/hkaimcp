@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0
+
+For services moving an existing notification engine onto `hkaimcp/notify` (first used by hkwallet):
+
+- `emit(owner, type, data, text, { dedupe })`: at most one event per owner and key; returns `null` for a repeat.
+- `format(event, target)`: build what each target receives, e.g. id-only webhook bodies (the app reads the content
+  with a tool) and full content for MCP events subscribers. Tests go through it too.
+- `accept(event, target)`: drop an event for a target on top of its event list (e.g. kinds the owner turned off).
+- `headers`: extra headers on every delivery (signature and auth headers still win).
+- `onDelivery({ target, event, status, outcome, attempts })`: after every attempt, for activity logs.
+- `getEvent(owner, id)` and `history(owner, { limit })` (events newest first, each with its deliveries).
+- Stores: `NotifyEvent.dedupe`; `addEvent` returns `false` for a repeated key; new `recentEvents(owner, limit)`;
+  `deliveries()` filters by `eventId`. The SQLite store adds the `dedupe` column to existing databases.
+  A custom `NotifyStore` needs `recentEvents` and the `eventId` filter.
+
 ## 0.5.0
 
 For services moving an existing OAuth server onto hkaimcp without disconnecting anyone (first used by kongroo-dot):

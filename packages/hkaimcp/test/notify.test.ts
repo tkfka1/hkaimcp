@@ -284,6 +284,71 @@ for (const [name, makeStore] of [
       await small.addWebhook('bob', { url: hooks.url('/4') });
     });
 
+    it('dedupe, format, headers, onDelivery, getEvent and history', async () => {
+      const attempts: { type: string; status: number; outcome: string }[] = [];
+      const shaped = createNotifier({
+        store,
+        events: EVENTS,
+        serviceName: 'T',
+        policy: 'local',
+        post: hooks.post,
+        headers: { 'User-Agent': 'svc-notify' },
+        // Webhooks get only the id and type; their text stays out of the body.
+        format: (event, target) =>
+          target.provider === 'paseo' ? { payload: { id: event.id, type: event.type } } : { payload: event.payload, text: event.text },
+        onDelivery: ({ event, status, outcome }) => void attempts.push({ type: event.type, status, outcome }),
+      });
+      await shaped.setWebhook('alice', { provider: 'paseo', url: hooks.url('/shaped'), secret: 'k' });
+      await shaped.test('alice', { provider: 'paseo' });
+      const first = await shaped.emit('alice', 'item.created', { amount: 1000, secretNote: 'x' }, 'private', { dedupe: 'month:12' });
+      const again = await shaped.emit('alice', 'item.created', { amount: 2000 }, 'private', { dedupe: 'month:12' });
+      assert.ok(first);
+      assert.equal(again, null, 'same dedupe key: skipped');
+      assert.ok(await shaped.emit('bob', 'item.created', {}, 'x', { dedupe: 'month:12' }), 'keys are per owner');
+      await shaped.deliverDue();
+      const bodies = hooks.at('/shaped').map((hit) => JSON.parse(hit.body));
+      assert.deepEqual(
+        bodies.map((b) => Object.keys(b).sort()),
+        [
+          ['id', 'type'],
+          ['id', 'type'],
+        ],
+        'test and event both shaped',
+      );
+      assert.equal(hooks.at('/shaped')[1]?.headers['user-agent'], 'svc-notify');
+      assert.equal(hooks.at('/shaped')[1]?.headers.authorization, 'Bearer k', 'auth headers still set');
+      assert.deepEqual(attempts, [{ type: 'item.created', status: 200, outcome: 'delivered' }], 'onDelivery for deliveries, not tests');
+
+      assert.equal((await shaped.getEvent('alice', first as string))?.payload.secretNote, 'x');
+      assert.equal(await shaped.getEvent('bob', first as string), undefined, 'not another owner’s event');
+      const history = await shaped.history('alice');
+      assert.equal(history[0]?.id, first, 'newest first');
+      assert.equal(history[0]?.deliveries[0]?.state, 'delivered');
+      assert.equal(history.find((e) => e.type === 'test')?.deliveries.length, 1);
+    });
+
+    it('accept: a target can turn down events at emit time', async () => {
+      const picky = createNotifier({
+        store,
+        events: EVENTS,
+        serviceName: 'T',
+        policy: 'local',
+        post: hooks.post,
+        accept: (event, target) => target.kind === 'subscription' || event.payload.important === true,
+      });
+      await picky.setWebhook('alice', { provider: 'paseo', url: hooks.url('/picky'), secret: 'k' });
+      await picky.test('alice', { provider: 'paseo' });
+      await picky.emit('alice', 'item.created', { important: false });
+      await picky.emit('alice', 'item.created', { important: true });
+      await picky.deliverDue();
+      assert.deepEqual(
+        hooks.at('/picky').map((hit) => JSON.parse(hit.body).important),
+        [undefined, true],
+        'the test, then only the important event',
+      );
+      assert.equal((await picky.unread('alice')).events.length, 2, 'both are still recorded');
+    });
+
     it('refuses unsafe URLs when saving', async () => {
       await assert.rejects(notifier.setWebhook('alice', { provider: 'paseo', url: 'http://127.0.0.1:9/x', secret: 'k' }), {
         code: 'blocked_address',
@@ -296,6 +361,22 @@ for (const [name, makeStore] of [
     });
   });
 }
+
+describe('sqliteNotifyStore upgrade', () => {
+  it('adds the dedupe column to a 0.5 table and keeps its events', async () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE notify_events (id TEXT PRIMARY KEY, owner TEXT NOT NULL, created_at TEXT NOT NULL, read_at TEXT, data TEXT NOT NULL);
+      INSERT INTO notify_events VALUES ('old', 'alice', '2026-12-08T00:00:00.000Z', NULL,
+        '{"id":"old","owner":"alice","type":"item.created","payload":{"id":"old","type":"item.created"},"text":"x","createdAt":"2026-12-08T00:00:00.000Z","readAt":null}');`);
+    const notifier = createNotifier({ store: sqliteNotifyStore(db), events: EVENTS, serviceName: 'T' });
+    assert.deepEqual(
+      (await notifier.unread('alice', { markRead: false })).events.map((e) => e.id),
+      ['old'],
+    );
+    assert.ok(await notifier.emit('alice', 'item.created', {}, 'x', { dedupe: 'k' }));
+    assert.equal(await notifier.emit('alice', 'item.created', {}, 'x', { dedupe: 'k' }), null);
+  });
+});
 
 describe('sqliteNotifyStore inside an outer transaction', () => {
   it('emit works within the service’s own BEGIN … COMMIT', async () => {

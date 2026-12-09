@@ -45,6 +45,8 @@ export interface NotifyEvent {
   text: string;
   createdAt: string;
   readAt: string | null;
+  /** At most one event per owner and dedupe key (e.g. `budget:2026-12:food`). */
+  dedupe?: string | null;
 }
 
 export type DeliveryState = 'queued' | 'delivered' | 'failed';
@@ -86,8 +88,14 @@ export interface NotifyStore {
   getGrokPending(owner: string): MaybePromise<GrokPending | undefined>;
   setGrokPending(owner: string, pending: GrokPending | null): MaybePromise<void>;
 
-  /** Store the event and its first deliveries together. */
-  addEvent(event: NotifyEvent, deliveries: NotifyDelivery[]): MaybePromise<void>;
+  /**
+   * Store the event and its first deliveries together. Return false, storing nothing, when the owner already
+   * has an event with the same `dedupe` key.
+   */
+  // biome-ignore lint/suspicious/noConfusingVoidType: stores written before dedupe return nothing
+  addEvent(event: NotifyEvent, deliveries: NotifyDelivery[]): MaybePromise<boolean | void>;
+  /** The owner's events, newest first. */
+  recentEvents(owner: string, limit: number): MaybePromise<NotifyEvent[]>;
   getEvent(id: string): MaybePromise<NotifyEvent | undefined>;
   unread(owner: string, limit: number): MaybePromise<NotifyEvent[]>;
   markRead(ids: string[], at: string): MaybePromise<void>;
@@ -95,7 +103,10 @@ export interface NotifyStore {
   dueDeliveries(now: number, limit: number): MaybePromise<NotifyDelivery[]>;
   updateDelivery(id: string, change: Pick<NotifyDelivery, 'attempts' | 'state' | 'dueAt' | 'lastStatus' | 'updatedAt'>): MaybePromise<void>;
   /** Newest first. */
-  deliveries(owner: string, filter: { state?: DeliveryState; targetId?: string; limit: number }): MaybePromise<NotifyDelivery[]>;
+  deliveries(
+    owner: string,
+    filter: { state?: DeliveryState; targetId?: string; eventId?: string; limit: number },
+  ): MaybePromise<NotifyDelivery[]>;
   /** Queue a failed delivery again. Returns false if it is not the owner's or not failed. */
   retryDelivery(owner: string, id: string, now: number): MaybePromise<boolean>;
 
@@ -136,9 +147,17 @@ export function memoryNotifyStore(): NotifyStore {
       else pending.delete(owner);
     },
     addEvent(event, list) {
+      if (event.dedupe && [...events.values()].some((e) => e.owner === event.owner && e.dedupe === event.dedupe)) return false;
       events.set(event.id, copy(event));
       for (const d of list) deliveries.set(d.id, copy(d));
+      return true;
     },
+    recentEvents: (owner, limit) =>
+      [...events.values()]
+        .filter((e) => e.owner === owner)
+        .reverse()
+        .slice(0, limit)
+        .map(copy),
     getEvent: (id) => (events.has(id) ? copy(events.get(id) as NotifyEvent) : undefined),
     unread: (owner, limit) =>
       [...events.values()]
@@ -161,9 +180,15 @@ export function memoryNotifyStore(): NotifyStore {
       const d = deliveries.get(id);
       if (d) Object.assign(d, change);
     },
-    deliveries: (owner, { state, targetId, limit }) =>
+    deliveries: (owner, { state, targetId, eventId, limit }) =>
       [...deliveries.values()]
-        .filter((d) => d.owner === owner && (!state || d.state === state) && (!targetId || d.targetId === targetId))
+        .filter(
+          (d) =>
+            d.owner === owner &&
+            (!state || d.state === state) &&
+            (!targetId || d.targetId === targetId) &&
+            (!eventId || d.eventId === eventId),
+        )
         .reverse()
         .slice(0, limit)
         .map(copy),

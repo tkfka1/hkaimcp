@@ -40,6 +40,10 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
     CREATE INDEX IF NOT EXISTS notify_deliveries_due ON notify_deliveries(state, due_at);
     CREATE INDEX IF NOT EXISTS notify_deliveries_owner ON notify_deliveries(owner, state);
   `);
+  // 0.3–0.5 tables have no dedupe column yet.
+  const columns = db.prepare('PRAGMA table_info(notify_events)').all() as { name: string }[];
+  if (!columns.some((column) => column.name === 'dedupe')) db.exec('ALTER TABLE notify_events ADD COLUMN dedupe TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS notify_events_dedupe ON notify_events(owner, dedupe)');
   const parse = <T>(row: unknown): T => JSON.parse((row as { data: string }).data) as T;
   const maybe = <T>(row: unknown): T | undefined => (row ? parse<T>(row) : undefined);
   const q = {
@@ -56,7 +60,8 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
       'INSERT INTO notify_grok_pending (owner, data) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET data = excluded.data',
     ),
     clearPending: db.prepare('DELETE FROM notify_grok_pending WHERE owner = ?'),
-    addEvent: db.prepare('INSERT INTO notify_events (id, owner, created_at, read_at, data) VALUES (?, ?, ?, ?, ?)'),
+    addEvent: db.prepare('INSERT OR IGNORE INTO notify_events (id, owner, created_at, read_at, dedupe, data) VALUES (?, ?, ?, ?, ?, ?)'),
+    recent: db.prepare('SELECT data FROM notify_events WHERE owner = ? ORDER BY created_at DESC, rowid DESC LIMIT ?'),
     event: db.prepare('SELECT data FROM notify_events WHERE id = ?'),
     unread: db.prepare('SELECT data FROM notify_events WHERE owner = ? AND read_at IS NULL ORDER BY created_at, rowid LIMIT ?'),
     markRead: db.prepare("UPDATE notify_events SET read_at = ?, data = json_set(data, '$.readAt', ?) WHERE id = ? AND read_at IS NULL"),
@@ -68,7 +73,7 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
     updateDelivery: db.prepare('UPDATE notify_deliveries SET state = ?, due_at = ?, data = ? WHERE id = ?'),
     deliveries: db.prepare(
       `SELECT data FROM notify_deliveries WHERE owner = ? AND (? IS NULL OR state = ?) AND (? IS NULL OR target_id = ?)
-       ORDER BY rowid DESC LIMIT ?`,
+       AND (? IS NULL OR event_id = ?) ORDER BY rowid DESC LIMIT ?`,
     ),
     removeOwner: [
       db.prepare('DELETE FROM notify_targets WHERE owner = ?'),
@@ -121,9 +126,19 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
     },
     addEvent: (event, list) =>
       tx(() => {
-        q.addEvent.run(event.id, event.owner, event.createdAt, event.readAt, JSON.stringify(event));
+        const added = q.addEvent.run(
+          event.id,
+          event.owner,
+          event.createdAt,
+          event.readAt,
+          event.dedupe ?? null,
+          JSON.stringify(event),
+        ).changes;
+        if (!added) return false;
         for (const d of list) saveDelivery(d);
+        return true;
       }),
+    recentEvents: (owner, limit) => q.recent.all(owner, limit).map((row) => parse<NotifyEvent>(row)),
     getEvent: (id) => maybe<NotifyEvent>(q.event.get(id)),
     unread: (owner, limit) => q.unread.all(owner, limit).map((row) => parse<NotifyEvent>(row)),
     markRead: (ids, at) =>
@@ -137,9 +152,9 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
       const next = { ...current, ...change };
       q.updateDelivery.run(next.state, next.dueAt, JSON.stringify(next), id);
     },
-    deliveries: (owner, { state, targetId, limit }) =>
+    deliveries: (owner, { state, targetId, eventId, limit }) =>
       q.deliveries
-        .all(owner, state ?? null, state ?? null, targetId ?? null, targetId ?? null, limit)
+        .all(owner, state ?? null, state ?? null, targetId ?? null, targetId ?? null, eventId ?? null, eventId ?? null, limit)
         .map((row) => parse<NotifyDelivery>(row)),
     retryDelivery(owner, id, now) {
       const current = maybe<NotifyDelivery>(q.delivery.get(id));

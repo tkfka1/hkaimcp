@@ -6,7 +6,7 @@ import { generateWebhookSecret } from '../signing/standard-webhooks.ts';
 import { type AddressPolicy, parseCallbackUrl } from '../webhooks/address.ts';
 import { type PostOptions, postWebhook, resolveDestination } from '../webhooks/post.ts';
 import { defaultRetryPolicy, deliveryOutcome, type RetryPolicy, retryDelay } from '../webhooks/retry.ts';
-import type { NotifyDelivery, NotifyStore, NotifyTarget } from './store.ts';
+import type { NotifyDelivery, NotifyEvent, NotifyStore, NotifyTarget } from './store.ts';
 
 const STANDARD = 'mcp-events';
 
@@ -32,6 +32,23 @@ export interface NotifierOptions {
   retry?: RetryPolicy;
   /** Most targets one owner may have (webhooks, subscriptions, providers). Default 20. */
   maxTargets?: number;
+  /**
+   * Build what a target receives for an event (tests included). Default: the event's payload and text.
+   * Use it to keep private content out of webhook bodies, or to send a different shape to MCP events subscribers.
+   */
+  format?: (event: NotifyEvent, target: NotifyTarget) => { payload: unknown; text?: string };
+  /** Whether a target takes an event, on top of its `events` list (e.g. kinds the owner turned off). Default: yes. */
+  accept?: (event: NotifyEvent, target: NotifyTarget) => boolean;
+  /** Extra headers on every delivery (e.g. a User-Agent). Signature and auth headers always win. */
+  headers?: Record<string, string>;
+  /** Called after every delivery attempt by `deliverDue` (e.g. to write an activity log). Errors are ignored. */
+  onDelivery?: (attempt: {
+    target: NotifyTarget;
+    event: NotifyEvent;
+    status: number;
+    outcome: 'delivered' | 'retry' | 'failed';
+    attempts: number;
+  }) => void | Promise<void>;
 }
 
 export interface TargetView {
@@ -81,21 +98,32 @@ export function createNotifier(options: NotifierOptions) {
     return provider;
   };
 
-  const send = async (target: NotifyTarget, message: { id: string; payload: unknown; text: string }) => {
+  const send = async (target: NotifyTarget, event: NotifyEvent) => {
+    const shaped = options.format?.(event, target) ?? { payload: event.payload, text: event.text };
     const request = providerOf(target).request(
       { id: target.id, secret: target.secret, previousSecret: target.previousSecret, previousSecretUntil: target.previousSecretUntil },
-      message,
+      { id: event.id, payload: shaped.payload, text: shaped.text ?? event.text },
     );
     try {
-      return (await postWebhook(target.url, request.body, request.headers, post)).status;
+      return (await postWebhook(target.url, request.body, { ...options.headers, ...request.headers }, post)).status;
     } catch {
       return 0;
     }
   };
 
-  const testMessage = () => {
+  /** A test notification, already read so polling clients never see it. */
+  const testEvent = (owner: string): NotifyEvent => {
     const id = `test_${randomUUID()}`;
-    return { id, payload: { id, type: 'test', service: options.serviceName }, text: `${options.serviceName}: notification test` };
+    const at = iso();
+    return {
+      id,
+      owner,
+      type: 'test',
+      payload: { id, type: 'test', service: options.serviceName },
+      text: `${options.serviceName}: notification test`,
+      createdAt: at,
+      readAt: at,
+    };
   };
 
   /** Check the URL and where it resolves when it is saved, so a bad URL fails right away. */
@@ -168,30 +196,20 @@ export function createNotifier(options: NotifierOptions) {
     if ((await store.listTargets(owner)).length >= maxTargets) throw new NotifyError(`At most ${maxTargets} notification targets`);
   };
 
-  /** Keep a test in the delivery history (already read, so polling clients do not see it). */
-  const recordTest = async (target: NotifyTarget, message: ReturnType<typeof testMessage>, status: number) => {
-    const at = iso();
+  /** Keep a test in the delivery history. */
+  const recordTest = async (target: NotifyTarget, event: NotifyEvent, status: number) => {
     const deliveryId = randomUUID();
-    const event = {
-      id: message.id,
-      owner: target.owner,
-      type: 'test',
-      payload: message.payload,
-      text: message.text,
-      createdAt: at,
-      readAt: at,
-    };
     await store.addEvent(event, [
       {
         id: deliveryId,
         owner: target.owner,
-        eventId: message.id,
+        eventId: event.id,
         targetId: target.id,
         attempts: 1,
         dueAt: Date.now(),
         state: ok(status) ? 'delivered' : 'failed',
         lastStatus: status || null,
-        updatedAt: at,
+        updatedAt: iso(),
       },
     ]);
     return deliveryId;
@@ -208,11 +226,20 @@ export function createNotifier(options: NotifierOptions) {
      * Record an event for the owner and queue it for every verified target that takes it.
      * `data` is merged into the payload `{ id, type, ...data, createdAt }`; `text` is the one-line summary.
      */
-    async emit(owner: string, type: string, data: Record<string, unknown> = {}, text = type): Promise<string> {
+    async emit(
+      owner: string,
+      type: string,
+      data: Record<string, unknown> = {},
+      text = type,
+      { dedupe }: { dedupe?: string | undefined } = {},
+    ): Promise<string | null> {
       const id = randomUUID();
       const now = Date.now();
       const payload = { id, type, ...data, createdAt: iso(now) };
-      const targets = (await store.receivers(owner, type, now)).filter((target) => !target.paused);
+      const event: NotifyEvent = { id, owner, type, payload, text, createdAt: iso(now), readAt: null, dedupe: dedupe ?? null };
+      const targets = (await store.receivers(owner, type, now)).filter(
+        (target) => !target.paused && (options.accept?.(event, target) ?? true),
+      );
       const deliveries: NotifyDelivery[] = targets.map((target) => ({
         id: randomUUID(),
         owner,
@@ -224,8 +251,7 @@ export function createNotifier(options: NotifierOptions) {
         lastStatus: null,
         updatedAt: iso(now),
       }));
-      await store.addEvent({ id, owner, type, payload, text, createdAt: iso(now), readAt: null }, deliveries);
-      return id;
+      return (await store.addEvent(event, deliveries)) === false ? null : id;
     },
 
     /** Send what is due. `start` runs this on a timer; tests call it directly. Returns how many were tried. */
@@ -239,7 +265,7 @@ export function createNotifier(options: NotifierOptions) {
           const event = await store.getEvent(delivery.eventId);
           const attempts = delivery.attempts + 1;
           let status = 0;
-          if (target && event) status = await send(target, { id: event.id, payload: event.payload, text: event.text });
+          if (target && event) status = await send(target, event);
           const outcome = target && event ? deliveryOutcome(status, attempts, retry) : 'failed';
           await store.updateDelivery(delivery.id, {
             attempts,
@@ -248,6 +274,13 @@ export function createNotifier(options: NotifierOptions) {
             lastStatus: status || null,
             updatedAt: iso(),
           });
+          if (target && event && options.onDelivery) {
+            try {
+              await options.onDelivery({ target, event, status, outcome, attempts });
+            } catch (error) {
+              console.error('hkaimcp: onDelivery failed', error);
+            }
+          }
         }
         return due.length;
       } finally {
@@ -365,7 +398,7 @@ export function createNotifier(options: NotifierOptions) {
           url: pending.url,
           secret: pending.secret,
         });
-        const message = testMessage();
+        const message = testEvent(owner);
         const status = await send(candidate, message);
         if (!ok(status)) return { status, testedAt: null };
         const testedAt = iso();
@@ -384,7 +417,7 @@ export function createNotifier(options: NotifierOptions) {
       }
       const target = await resolveTarget(owner, input);
       if (target.paused) throw new NotifyError('This notification target is paused; resume it first');
-      const message = testMessage();
+      const message = testEvent(owner);
       const status = await send(target, message);
       const deliveryId = await recordTest(target, message, status);
       if (!ok(status)) return { status, testedAt: target.verifiedAt, deliveryId };
@@ -578,6 +611,20 @@ export function createNotifier(options: NotifierOptions) {
       }
       await store.saveTarget(next);
       return { ...(await view(owner, next)), ...(secret && { secret }) };
+    },
+
+    /** One of the owner's events (e.g. for a tool that reads a notification by the id in an id-only body). */
+    async getEvent(owner: string, id: string): Promise<NotifyEvent | undefined> {
+      const event = await store.getEvent(id);
+      return event && event.owner === owner ? event : undefined;
+    },
+
+    /** The owner's events, newest first, each with its deliveries. */
+    async history(owner: string, input: { limit?: number | undefined } = {}) {
+      const events = await store.recentEvents(owner, Math.min(Math.max(input.limit ?? 50, 1), 200));
+      return Promise.all(
+        events.map(async (event) => ({ ...event, deliveries: await store.deliveries(owner, { eventId: event.id, limit: 50 }) })),
+      );
     },
 
     /** For polling clients (Meta Muse scheduled tasks): the owner's unread events, oldest first. */

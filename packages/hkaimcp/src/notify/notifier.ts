@@ -8,6 +8,8 @@ import { type PostOptions, postWebhook, resolveDestination } from '../webhooks/p
 import { defaultRetryPolicy, deliveryOutcome, type RetryPolicy, retryDelay } from '../webhooks/retry.ts';
 import type { NotifyDelivery, NotifyStore, NotifyTarget } from './store.ts';
 
+const STANDARD = 'mcp-events';
+
 /** Providers an agent or the owner sets up directly (one each per owner). OpenAI dots uses `events/subscribe`. */
 export const MANUAL_PROVIDERS = ['grok', 'paseo', 'bearer', 'discord'] as const;
 export type ManualProvider = (typeof MANUAL_PROVIDERS)[number];
@@ -28,6 +30,8 @@ export interface NotifierOptions {
   /** Overrides for `postWebhook` (tests route requests to a local server). */
   post?: PostOptions;
   retry?: RetryPolicy;
+  /** Most targets one owner may have (webhooks, subscriptions, providers). Default 20. */
+  maxTargets?: number;
 }
 
 export interface TargetView {
@@ -38,8 +42,18 @@ export interface TargetView {
   url: string;
   events: string[] | null;
   testedAt: string | null;
+  paused: boolean;
+  meta: Record<string, unknown> | null;
+  createdAt: string;
   expiresAt?: string;
-  lastDelivery?: { status: number | null; state: string; at: string };
+  lastDelivery?: DeliveryView;
+}
+
+export interface DeliveryView extends NotifyDelivery {
+  /** The event type, or `test` for test notifications. */
+  type: string | null;
+  /** When the event happened. */
+  createdAt: string;
 }
 
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
@@ -59,6 +73,7 @@ export function createNotifier(options: NotifierOptions) {
   const post: PostOptions = { policy, ...options.post };
   const retry = options.retry ?? defaultRetryPolicy;
   const eventNames = options.events.map((event) => event.name);
+  const maxTargets = options.maxTargets ?? 20;
 
   const providerOf = (target: Pick<NotifyTarget, 'provider'>): PushProvider => {
     const provider = getProvider(target.provider);
@@ -104,6 +119,11 @@ export function createNotifier(options: NotifierOptions) {
     return target;
   };
 
+  const withType = async (delivery: NotifyDelivery): Promise<DeliveryView> => {
+    const event = await store.getEvent(delivery.eventId);
+    return { ...delivery, type: event?.type ?? null, createdAt: event?.createdAt ?? delivery.updatedAt };
+  };
+
   const view = async (owner: string, target: NotifyTarget): Promise<TargetView> => {
     const [last] = await store.deliveries(owner, { targetId: target.id, limit: 1 });
     return {
@@ -114,8 +134,11 @@ export function createNotifier(options: NotifierOptions) {
       url: target.url,
       events: target.events,
       testedAt: target.verifiedAt,
+      paused: target.paused ?? false,
+      meta: target.meta ?? null,
+      createdAt: target.createdAt,
       ...(target.expiresAt !== null && { expiresAt: iso(target.expiresAt) }),
-      ...(last && { lastDelivery: { status: last.lastStatus, state: last.state, at: last.updatedAt } }),
+      ...(last && { lastDelivery: await withType(last) }),
     };
   };
 
@@ -139,6 +162,41 @@ export function createNotifier(options: NotifierOptions) {
     return events && events.length ? [...new Set(events)] : null;
   };
 
+  /** Refuse a new target past `maxTargets`; replacing an existing id is always fine. */
+  const ensureRoom = async (owner: string, id: string) => {
+    if (await store.getTarget(id)) return;
+    if ((await store.listTargets(owner)).length >= maxTargets) throw new NotifyError(`At most ${maxTargets} notification targets`);
+  };
+
+  /** Keep a test in the delivery history (already read, so polling clients do not see it). */
+  const recordTest = async (target: NotifyTarget, message: ReturnType<typeof testMessage>, status: number) => {
+    const at = iso();
+    const deliveryId = randomUUID();
+    const event = {
+      id: message.id,
+      owner: target.owner,
+      type: 'test',
+      payload: message.payload,
+      text: message.text,
+      createdAt: at,
+      readAt: at,
+    };
+    await store.addEvent(event, [
+      {
+        id: deliveryId,
+        owner: target.owner,
+        eventId: message.id,
+        targetId: target.id,
+        attempts: 1,
+        dueAt: Date.now(),
+        state: ok(status) ? 'delivered' : 'failed',
+        lastStatus: status || null,
+        updatedAt: at,
+      },
+    ]);
+    return deliveryId;
+  };
+
   let timer: NodeJS.Timeout | undefined;
   let running = false;
 
@@ -154,7 +212,7 @@ export function createNotifier(options: NotifierOptions) {
       const id = randomUUID();
       const now = Date.now();
       const payload = { id, type, ...data, createdAt: iso(now) };
-      const targets = await store.receivers(owner, type, now);
+      const targets = (await store.receivers(owner, type, now)).filter((target) => !target.paused);
       const deliveries: NotifyDelivery[] = targets.map((target) => ({
         id: randomUUID(),
         owner,
@@ -263,6 +321,7 @@ export function createNotifier(options: NotifierOptions) {
         secret?: string | undefined;
         label?: string | undefined;
         events?: string[] | null | undefined;
+        meta?: Record<string, unknown> | null | undefined;
       },
     ) {
       const provider = getProvider(input.provider);
@@ -272,6 +331,7 @@ export function createNotifier(options: NotifierOptions) {
       const secret = input.secret ?? '';
       provider.validateSecret(secret);
       const id = manualId(owner, input.provider);
+      await ensureRoom(owner, id);
       await store.saveTarget(
         blank(owner, id, {
           kind: 'manual',
@@ -280,6 +340,7 @@ export function createNotifier(options: NotifierOptions) {
           secret,
           label: input.label ?? null,
           events: checkEvents(input.events),
+          meta: input.meta ?? null,
         }),
       );
       return {
@@ -304,25 +365,32 @@ export function createNotifier(options: NotifierOptions) {
           url: pending.url,
           secret: pending.secret,
         });
-        const status = await send(candidate, testMessage());
+        const message = testMessage();
+        const status = await send(candidate, message);
         if (!ok(status)) return { status, testedAt: null };
         const testedAt = iso();
         const saved = await store.getTarget(candidate.id);
+        if (!saved) await ensureRoom(owner, candidate.id);
         await store.saveTarget({
           ...candidate,
           label: pending.label ?? saved?.label ?? null,
           events: saved?.events ?? null,
+          meta: saved?.meta ?? null,
           verifiedAt: testedAt,
         });
         await store.setGrokPending(owner, null);
-        return { status, testedAt };
+        const deliveryId = await recordTest(candidate, message, status);
+        return { status, testedAt, deliveryId };
       }
       const target = await resolveTarget(owner, input);
-      const status = await send(target, testMessage());
-      if (!ok(status)) return { status, testedAt: target.verifiedAt };
+      if (target.paused) throw new NotifyError('This notification target is paused; resume it first');
+      const message = testMessage();
+      const status = await send(target, message);
+      const deliveryId = await recordTest(target, message, status);
+      if (!ok(status)) return { status, testedAt: target.verifiedAt, deliveryId };
       const testedAt = iso();
       await store.saveTarget({ ...target, verifiedAt: testedAt });
-      return { status, testedAt };
+      return { status, testedAt, deliveryId };
     },
 
     /** Stop sending to a provider or target. */
@@ -368,15 +436,38 @@ export function createNotifier(options: NotifierOptions) {
       return { queued };
     },
 
-    /** Recent deliveries for a settings screen. */
-    deliveries: (owner: string, input: { targetId?: string; limit?: number } = {}) =>
-      store.deliveries(owner, { ...(input.targetId && { targetId: input.targetId }), limit: Math.min(input.limit ?? 20, 100) }),
+    /** Recent deliveries (newest first) with their event type, for a settings screen. */
+    async deliveries(owner: string, input: { targetId?: string; limit?: number } = {}): Promise<DeliveryView[]> {
+      const rows = await store.deliveries(owner, {
+        ...(input.targetId && { targetId: input.targetId }),
+        limit: Math.min(input.limit ?? 20, 100),
+      });
+      return Promise.all(rows.map(withType));
+    },
+
+    /** Label, pause or attach service data to any of the owner's targets. */
+    async configure(
+      owner: string,
+      id: string,
+      input: { label?: string | null | undefined; paused?: boolean | undefined; meta?: Record<string, unknown> | null | undefined },
+    ) {
+      const target = await ownTarget(owner, id);
+      const next: NotifyTarget = {
+        ...target,
+        ...(input.label !== undefined && { label: input.label }),
+        ...(input.paused !== undefined && { paused: input.paused }),
+        ...(input.meta !== undefined && { meta: input.meta }),
+      };
+      await store.saveTarget(next);
+      return view(owner, next);
+    },
 
     /** MCP events (OpenAI dots): prove the callback owns the secret, then store the subscription. */
     async subscribe(owner: string, subscriber: string, params: unknown) {
       const sub = parseSubscribeParams(params, { names: eventNames, policy });
       const id = subscriptionId(`${owner}\n${subscriber}`, sub.url, sub.name);
       const saved = await store.getTarget(id);
+      if (!saved) await ensureRoom(owner, id);
       const fresh = saved?.secret === sub.secret && saved.verifiedAt && Date.parse(saved.verifiedAt) > Date.now() - VERIFIED_FOR_MS;
       let verifiedAt = fresh ? saved.verifiedAt : null;
       if (!verifiedAt) {
@@ -418,27 +509,45 @@ export function createNotifier(options: NotifierOptions) {
       }
     },
 
-    /** Owner-managed signed webhook (Standard Webhooks). Returns the secret once. */
+    /**
+     * An owner-managed webhook; many per owner. The default provider signs with Standard Webhooks and
+     * returns its generated secret once. grok, paseo, bearer and discord take the platform's key instead.
+     */
     async addWebhook(
       owner: string,
-      input: { url: string; label?: string | undefined; events?: string[] | null | undefined; secret?: string | undefined },
+      input: {
+        url: string;
+        provider?: string | undefined;
+        label?: string | undefined;
+        events?: string[] | null | undefined;
+        secret?: string | undefined;
+        meta?: Record<string, unknown> | null | undefined;
+      },
     ) {
+      const providerId = input.provider ?? STANDARD;
+      const provider = getProvider(providerId);
+      if (!provider || provider.delivery !== 'push') throw new NotifyError(`Unknown provider ${providerId}`);
       const url = await checkUrl(input.url);
-      const secret = input.secret ?? generateWebhookSecret();
-      mcpEvents.validateSecret(secret);
+      const secret = providerId === STANDARD ? (input.secret ?? generateWebhookSecret()) : (input.secret ?? '');
+      provider.validateSecret(secret);
       const target = blank(owner, `wh_${randomUUID()}`, {
         kind: 'webhook',
-        provider: mcpEvents.id,
+        provider: providerId,
         url,
         secret,
         label: input.label ?? null,
         events: checkEvents(input.events),
+        meta: input.meta ?? null,
       });
+      await ensureRoom(owner, target.id);
       await store.saveTarget(target);
-      return { ...(await view(owner, target)), secret };
+      return { ...(await view(owner, target)), ...(providerId === STANDARD && { secret }) };
     },
 
-    /** Change a signed webhook. `rotateSecret` issues a new secret and signs with both for five minutes. */
+    /**
+     * Change an owner-managed webhook. A new URL must pass a test again. `secret` replaces a platform key
+     * (grok, paseo, bearer); `rotateSecret` issues a new Standard Webhooks secret and signs with both for five minutes.
+     */
     async updateWebhook(
       owner: string,
       id: string,
@@ -446,17 +555,24 @@ export function createNotifier(options: NotifierOptions) {
         url?: string | undefined;
         label?: string | undefined;
         events?: string[] | null | undefined;
+        secret?: string | undefined;
         rotateSecret?: boolean | undefined;
       },
     ) {
       const target = await ownTarget(owner, id);
-      if (target.kind !== 'webhook') throw new NotifyError('Only signed webhooks can be edited here');
+      if (target.kind !== 'webhook') throw new NotifyError('Only owner-managed webhooks can be edited here');
       const next = { ...target };
       if (input.url !== undefined && input.url !== target.url) Object.assign(next, { url: await checkUrl(input.url), verifiedAt: null });
       if (input.label !== undefined) next.label = input.label;
       if (input.events !== undefined) next.events = checkEvents(input.events);
+      if (input.secret !== undefined) {
+        if (target.provider === STANDARD) throw new NotifyError('Use rotateSecret for a signed webhook');
+        providerOf(target).validateSecret(input.secret);
+        next.secret = input.secret;
+      }
       let secret: string | undefined;
       if (input.rotateSecret) {
+        if (target.provider !== STANDARD) throw new NotifyError('Only signed webhooks have a generated secret');
         secret = generateWebhookSecret();
         Object.assign(next, { previousSecret: target.secret, previousSecretUntil: Date.now() + SECRET_OVERLAP_MS, secret });
       }

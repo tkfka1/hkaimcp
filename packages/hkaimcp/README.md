@@ -96,7 +96,8 @@ registerNotificationTools(server, notifier, { owner, subscriber: `grant:${grantI
 
 - 도구 이름은 Grok 봇 루틴이 이미 쓰는 것과 같습니다: `get/set/test/remove_notification_webhook`, `prepare_grok_webhook`,
   `list_notification_webhook_failures`, `retry_notification_webhook_delivery`, `list_unread_activity`.
-- 화면용: `status`, `addWebhook`·`updateWebhook`(서명 키 교체 시 5분 동안 두 키로 서명), `deliveries`, `failures`, `retry`.
+- 화면용: `status`, `addWebhook`(공급자를 골라 여러 개; 기본은 서명 웹훅)·`updateWebhook`(서명 키 교체 시 5분 동안 두 키로 서명),
+  `configure`(이름, 일시중지, 서비스용 `meta`), `deliveries`(테스트도 기록에 남음), `failures`, `retry`. 소유자당 대상은 기본 20개까지.
 - 소유자끼리 섞이지 않습니다. 다른 소유자의 대상·실패 건은 찾을 수 없다고 답합니다.
 - 키나 연결을 끊을 때 `removeSubscriber(owner, subscriber)`, 소유자를 지울 때 `removeOwner(owner)`.
 - 저장소는 `sqliteNotifyStore`(node:sqlite, 서비스 트랜잭션 안에서도 동작)나 `memoryNotifyStore`. 다른 DB는 `NotifyStore`를 구현합니다.

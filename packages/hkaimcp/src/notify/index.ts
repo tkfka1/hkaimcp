@@ -1,5 +1,6 @@
 export {
   createNotifier,
+  type DeliveryView,
   describeError,
   MANUAL_PROVIDERS,
   type ManualProvider,

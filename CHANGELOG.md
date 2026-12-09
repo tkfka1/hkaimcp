@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- `hkaimcp/notify`, for services with a settings screen (first used by 등용문):
+  - `addWebhook` takes a `provider` (grok, paseo, bearer, discord, or the default Standard Webhooks) — many per owner;
+    `updateWebhook` replaces a platform `secret`.
+  - `configure(owner, id, { label, paused, meta })` for any target. Paused targets receive nothing and cannot be tested.
+  - `meta` on targets for the service's own data.
+  - Tests are kept in the delivery history (`deliveryId` in the result; never unread activity).
+  - `deliveries()` returns the event `type` and `createdAt`; target views include `paused`, `meta`, `createdAt`.
+  - `maxTargets` per owner (default 20).
+
 ## 0.3.0
 
 - `hkaimcp/notify`: notifications to agents per owner (bot, profile, user): an outbox with retries, Grok Bot routines with

@@ -156,15 +156,16 @@ for (const [name, makeStore] of [
 
     it('signed webhooks: add, verify, rotate with overlap, edit', async () => {
       const added = await notifier.addWebhook('alice', { url: hooks.url('/signed'), label: 'CI', events: ['item.created'] });
+      const addedSecret = added.secret as string;
       await notifier.test('alice', { targetId: added.id });
       const first = hooks.at('/signed')[0] as Hit;
-      assert.ok(verifyStandardWebhook({ headers: first.headers as Record<string, string>, body: first.body, secret: added.secret }));
+      assert.ok(verifyStandardWebhook({ headers: first.headers as Record<string, string>, body: first.body, secret: addedSecret }));
       const rotated = await notifier.updateWebhook('alice', added.id, { rotateSecret: true, label: 'CI 2' });
-      assert.ok(rotated.secret && rotated.secret !== added.secret);
+      assert.ok(rotated.secret && rotated.secret !== addedSecret);
       await notifier.emit('alice', 'item.created', {});
       await notifier.deliverDue();
       const signed = hooks.at('/signed').at(-1) as Hit;
-      for (const secret of [added.secret, rotated.secret as string]) {
+      for (const secret of [addedSecret, rotated.secret as string]) {
         assert.ok(
           verifyStandardWebhook({ headers: signed.headers as Record<string, string>, body: signed.body, secret }),
           'both during overlap',
@@ -238,6 +239,49 @@ for (const [name, makeStore] of [
       await notifier.setWebhook('alice', { provider: 'paseo', url: hooks.url('/p'), secret: 'k' });
       await notifier.removeOwner('alice');
       assert.equal((await notifier.status('alice')).targets.length, 0);
+    });
+
+    it('pauses targets, keeps tests in the history, and adds webhooks for any provider', async () => {
+      const paseo = await notifier.addWebhook('alice', {
+        provider: 'paseo',
+        url: hooks.url('/pp'),
+        secret: 'k1',
+        meta: { screen: 'paseo' },
+      });
+      assert.equal(paseo.provider, 'paseo');
+      assert.equal('secret' in paseo, false, 'a platform key is not echoed back');
+      const grokKey = await notifier.addWebhook('alice', { provider: 'grok', url: hooks.url('/gk'), secret: 'routine-key' });
+      const test = await notifier.test('alice', { targetId: grokKey.id });
+      const hit = hooks.at('/gk')[0] as Hit;
+      assert.ok(verifyGrokWebhook(hit.headers['x-grokbot-signature'] as string, hit.body, 'routine-key'), 'signed with the given key');
+      const [history] = await notifier.deliveries('alice', { targetId: grokKey.id });
+      assert.deepEqual([history?.id, history?.type, history?.state, history?.lastStatus], [test.deliveryId, 'test', 'delivered', 200]);
+      assert.equal((await notifier.unread('alice')).events.length, 0, 'tests are not unread activity');
+
+      await notifier.test('alice', { targetId: paseo.id });
+      await notifier.configure('alice', paseo.id, { paused: true, label: 'Paseo' });
+      await assert.rejects(notifier.test('alice', { targetId: paseo.id }), /paused/);
+      await notifier.emit('alice', 'item.created', {});
+      await notifier.deliverDue();
+      assert.equal(hooks.at('/pp').length, 1, 'only the test before pausing');
+      const view = (await notifier.status('alice')).targets.find((t) => t.id === paseo.id);
+      assert.deepEqual([view?.paused, view?.label, view?.meta], [true, 'Paseo', { screen: 'paseo' }]);
+
+      await notifier.updateWebhook('alice', paseo.id, { secret: 'k2' });
+      await notifier.configure('alice', paseo.id, { paused: false });
+      await notifier.test('alice', { targetId: paseo.id });
+      assert.equal((hooks.at('/pp').at(-1) as Hit).headers.authorization, 'Bearer k2');
+      await assert.rejects(notifier.updateWebhook('alice', paseo.id, { rotateSecret: true }), /generated secret/);
+      await assert.rejects(notifier.addWebhook('alice', { provider: 'paseo', url: hooks.url('/x') }), { code: 'invalid_secret' });
+    });
+
+    it('limits targets per owner', async () => {
+      const small = createNotifier({ store, events: EVENTS, serviceName: 'T', policy: 'local', post: hooks.post, maxTargets: 2 });
+      await small.addWebhook('alice', { url: hooks.url('/1') });
+      await small.setWebhook('alice', { provider: 'paseo', url: hooks.url('/2'), secret: 'k' });
+      await assert.rejects(small.addWebhook('alice', { url: hooks.url('/3') }), /At most 2/);
+      await small.setWebhook('alice', { provider: 'paseo', url: hooks.url('/2b'), secret: 'k' });
+      await small.addWebhook('bob', { url: hooks.url('/4') });
     });
 
     it('refuses unsafe URLs when saving', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "hkaimcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Connect an MCP server to Grok Bot, Paseo Hub, OpenAI dots, Meta Muse and webhooks: OAuth 2.1 for MCP, signed delivery, SSRF guard, MCP events.",
   "license": "MIT",
   "author": "hankyo (https://github.com/tkfka1)",

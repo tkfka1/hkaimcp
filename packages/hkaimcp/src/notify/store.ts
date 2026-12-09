@@ -28,6 +28,10 @@ export interface NotifyTarget {
   subscriber: string | null;
   /** Only verified targets receive events. */
   verifiedAt: string | null;
+  /** A paused target keeps its setup but receives nothing. */
+  paused?: boolean;
+  /** Whatever the service wants to keep with the target (e.g. how its own screen labels it). */
+  meta?: Record<string, unknown> | null;
   expiresAt: number | null;
   createdAt: string;
 }

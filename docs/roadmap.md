@@ -2,17 +2,26 @@
 
 세 서비스(kongroo-dot, hkwallet, 등용문)에 같은 기능이 따로 구현되어 있습니다. 공통 부분을 순서대로 이 패키지로 옮깁니다.
 
-| 단계 | 내용                                                                                                             | 상태          |
-| ---- | ---------------------------------------------------------------------------------------------------------------- | ------------- |
-| 1    | 웹훅 전송, SSRF 방어, 재시도 판단, Grok·Standard Webhooks 서명, 공급자, MCP events                               | 0.1 완료      |
-| 2    | OAuth 2.1 인가 서버(`hkaimcp/oauth`): 메타데이터, DCR, PKCE, refresh 회전, 폐기, SQLite 저장소                   | 0.2 완료      |
-| 3    | 서비스 템플릿: Hono + MCP + OAuth 승인 화면 + 알림(Grok·Paseo·Discord·dots·Muse) + hkaiservice 화면 | 0.2 완료      |
-| 4    | 각 서비스에 적용: 등용문 → donot → hkwallet(TS 이전) → kongroo-dot                                               | 서비스별 진행 |
-| 5    | 템플릿의 알림 도구를 라이브러리로 (`registerNotificationTools(server, …)`)                                       | 예정          |
-| 6    | OAuth Client ID Metadata Documents (MCP 2025-11-25), PostgreSQL 저장소                                           | 예정          |
-| 7    | 적합성 검사 CLI: `npx hkaimcp check https://my-mcp/mcp` (401, 메타데이터, 등록, PKCE, scope, 웹훅 서명)          | 예정          |
+| 단계 | 내용 | 상태 |
+| --- | --- | --- |
+| 1 | 웹훅 전송, SSRF 방어, 재시도 판단, Grok·Standard Webhooks 서명, 공급자, MCP events | 0.1 완료 |
+| 2 | OAuth 2.1 인가 서버(`hkaimcp/oauth`), SQLite 저장소, 주소별 횟수 제한(0.2.1), `offline_access`(0.3) | 완료 |
+| 3 | 서비스 템플릿 | 완료 |
+| 4 | 알림 엔진(`hkaimcp/notify`)과 MCP 도구(`hkaimcp/mcp`), 설정 화면용 기능(0.4) | 완료 |
+| 5 | 등용문: OAuth·알림을 hkaimcp 0.4로 교체, 도구 이름 통일 | 완료 |
+| 6 | hkwallet: 0.4로 올리고 OAuth 횟수 제한 ([PR #1](https://github.com/hkyo-lab/hkwallet/pull/1)). 알림 엔진 교체는 아래 메모 | 진행 중 |
+| 7 | kongroo-dot: Oracle용 `OAuthStore`·`NotifyStore`, Express에서 `oauth.handle` 연결 | 예정 |
+| 8 | 적합성 검사 CLI, OAuth Client ID Metadata Documents, PostgreSQL 저장소 | 예정 |
 
 Python 서비스는 7단계의 적합성 검사로 같은 동작을 확인할 수 있습니다. 표준 스택은 [stack.md](stack.md)입니다.
+
+## 서비스 적용 메모
+
+- **hkwallet 알림 엔진**: `notify.ts`에 hkwallet만의 기능이 있습니다. 중복 방지(같은 달 예산 알림 한 번), 규칙(큰 지출 기준),
+  장부 훑기, 금융 정보를 웹훅 본문에 넣지 않는 id-only 본문과 `get_notification`. 옮기려면 라이브러리에 `emit`의 중복 방지 키가
+  필요하고, 저장소 표 이름이 hkwallet의 예전 표와 겹치므로 OAuth처럼 별도 DB 파일을 씁니다. 운영 데이터 이전이 있어 따로 진행합니다.
+- **kongroo-dot**: 도구 계약의 기준입니다. Oracle용 저장소 두 개와 기존 토큰 형식(`ko_`) 유지 여부를 정해야 하고,
+  테스트는 Oracle 컨테이너로 돌립니다.
 
 ## 공급자 메모
 

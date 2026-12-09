@@ -4,7 +4,7 @@ This service connects to AI agents (Grok Bot, OpenAI dots, Meta Muse, Paseo, Cod
 Docs index: https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt
 
 - Install from the GitHub Release, not npm (it is not on the registry):
-  `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.3.0/hkaimcp-0.3.0.tgz`
+  `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.4.0/hkaimcp-0.4.0.tgz`
 - OAuth for MCP: `createOAuthServer` from `hkaimcp/oauth`. Do not write another authorization server.
 - Notifications: `createNotifier` (`hkaimcp/notify`) per owner, and `registerNotificationTools` (`hkaimcp/mcp`) for the MCP tools. Never `fetch` a user-supplied URL.
   Check the URL when it is saved too. In tests, loopback is refused: pass `lookup` + `transport` options (see the template's test/helpers.ts).

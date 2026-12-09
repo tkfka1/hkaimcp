@@ -3,7 +3,7 @@
 > Library and service template for MCP servers that AI agents connect to: Grok Bot, OpenAI dots (ChatGPT), Meta Muse, Paseo Hub, Codex CLI, Claude Code. Provides an OAuth 2.1 authorization server for MCP (Web-standard Request/Response), signed webhook delivery with an SSRF guard, Grok Bot and Standard Webhooks signing, and the MCP events extension. TypeScript, Node 24, no runtime dependencies.
 
 Install: hkaimcp is NOT on the npm registry; `npm install hkaimcp` fails with 404. Install the GitHub Release tarball:
-`npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.3.0/hkaimcp-0.3.0.tgz` (newer versions: https://github.com/tkfka1/hkaimcp/releases).
+`npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.4.0/hkaimcp-0.4.0.tgz` (newer versions: https://github.com/tkfka1/hkaimcp/releases).
 
 New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && npm install`. The template is Hono + `@modelcontextprotocol/sdk` + hkaimcp + hkaiservice UI + node:sqlite, and runs TypeScript directly (no build). Replace the example "notes" feature; keep OAuth, API keys and notifications.
 

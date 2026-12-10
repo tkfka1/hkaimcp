@@ -35,6 +35,8 @@ export function createApp(config: Config, db: DatabaseSync, options: { post?: Po
     store: sqliteStore(db),
     tokenPrefix: config.tokenPrefix,
     resourceName: config.serviceName,
+    // Clients that identify with a client ID metadata document (MCP 2025-11-25) sign in without registering.
+    clientIdMetadataDocuments: true,
   });
 
   const app = new Hono();

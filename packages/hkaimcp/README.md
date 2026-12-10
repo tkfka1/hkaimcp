@@ -17,7 +17,7 @@
 GitHub Release에서 받습니다(npm 계정 불필요).
 
 ```sh
-npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.7.0/hkaimcp-0.7.0.tgz
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.8.0/hkaimcp-0.8.0.tgz
 ```
 
 새 버전은 [Releases](https://github.com/tkfka1/hkaimcp/releases)에서 주소의 버전만 바꿔 받습니다.
@@ -78,6 +78,7 @@ const redirectTo = await oauth.approve(requestId, { subject: userId, scopes: ['r
   등록 없이 그 주소의 JSON으로 확인합니다. 공개 주소만, 5 KB까지, `Cache-Control`대로(5분~하루) 저장소에 보관합니다.
   `client_id`가 자기 주소와 같아야 하고, secret은 받지 않으며, redirect는 문서에 적힌 것만 씁니다.
   승인 화면에는 `view.clientIdHost`(문서를 올린 곳)를 보여 주세요. 저장소의 client id 칸이 URL을 받아야 합니다.
+  문서 예: [docs/examples/client-metadata.json](https://github.com/tkfka1/hkaimcp/blob/main/docs/examples/client-metadata.json).
 - `view.platform`: 돌아갈 주소나 client_id 도메인으로 알아본 플랫폼(`grok`: cursor.com, `muse`: muse.ai·meta.ai·meta.com).
   앱이 밝힌 이름은 쓰지 않습니다.
 - 횟수 제한: 등록 시간당 20회, authorize 15분당 100회, token·revoke 15분당 50회(IP별). 넘으면 `429`와 `Retry-After`.
@@ -172,7 +173,7 @@ verifyStandardWebhook({ headers: req.headers, body: rawBody, secret: 'whsec_...'
 어떤 언어로 만든 서비스든 주소만 있으면 됩니다.
 
 ```sh
-npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.7.0/hkaimcp-0.7.0.tgz \
+npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.8.0/hkaimcp-0.8.0.tgz \
   hkaimcp check https://내-서비스/mcp
 ```
 

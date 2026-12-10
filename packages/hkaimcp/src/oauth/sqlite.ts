@@ -30,7 +30,7 @@ export function sqliteStore(db: DatabaseSync): OAuthStore {
   const parse = <T>(row: unknown): T | undefined => (row ? (JSON.parse((row as { data: string }).data) as T) : undefined);
   const q = {
     getClient: db.prepare('SELECT data FROM oauth_clients WHERE id = ?'),
-    saveClient: db.prepare('INSERT INTO oauth_clients (id, data) VALUES (?, ?)'),
+    saveClient: db.prepare('INSERT INTO oauth_clients (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data'),
     savePending: db.prepare('INSERT INTO oauth_pending (id, code_hash, expires_at, data) VALUES (?, ?, ?, ?)'),
     getPending: db.prepare('SELECT data FROM oauth_pending WHERE id = ?'),
     approvePending: db.prepare('UPDATE oauth_pending SET code_hash = ?, expires_at = ?, data = ? WHERE id = ? AND code_hash IS NULL'),

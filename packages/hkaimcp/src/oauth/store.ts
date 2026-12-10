@@ -55,6 +55,7 @@ type MaybePromise<T> = T | Promise<T>;
  */
 export interface OAuthStore {
   getClient(id: string): MaybePromise<OAuthClient | undefined>;
+  /** Insert, or replace the client with the same id (a client ID metadata document is saved again when it is fetched again). */
   saveClient(client: OAuthClient): MaybePromise<void>;
 
   savePending(pending: PendingAuthorization): MaybePromise<void>;

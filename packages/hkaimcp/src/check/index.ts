@@ -259,6 +259,13 @@ export async function checkService(mcpUrl: string, options: CheckOptions = {}): 
       'no registration_endpoint and client_id_metadata_document_supported is not true',
     );
     add(
+      'client-id-metadata-documents',
+      'should',
+      as.client_id_metadata_document_supported === true,
+      'Clients can sign in with a client ID metadata document, without registering (MCP 2025-11-25)',
+      'client_id_metadata_document_supported is not true',
+    );
+    add(
       'refresh-token',
       'should',
       strings(as.grant_types_supported).includes('refresh_token'),

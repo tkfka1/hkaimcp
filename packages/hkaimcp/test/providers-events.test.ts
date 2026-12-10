@@ -61,6 +61,12 @@ describe('providers', () => {
     assert.equal(detectClient('https://www.cursor.com/cb'), 'grok');
     assert.equal(detectClient('https://evilcursor.com/cb'), undefined);
     assert.equal(detectClient('nope'), undefined);
+    assert.equal(detectClient('https://muse.ai/oauth/callback'), 'muse');
+    assert.equal(detectClient('https://www.meta.ai/cb'), 'muse');
+    assert.equal(detectClient('http://127.0.0.1:9/cb', { clientId: 'https://agent.muse.ai/client.json' }), 'muse');
+    assert.equal(detectClient('https://evilmuse.ai/cb'), undefined);
+    assert.equal(detectClient('https://muse.ai.evil.example/cb'), undefined);
+    assert.equal(detectClient('https://cursor.com/cb', { clientId: 'https://muse.ai/c.json' }), 'grok', 'the redirect wins');
   });
 });
 

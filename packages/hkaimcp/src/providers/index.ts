@@ -136,15 +136,24 @@ export function getProvider(id: string): Provider | undefined {
 }
 
 /**
- * Guess the agent platform from an OAuth redirect URI.
+ * Guess the agent platform from an OAuth client: only to tailor instructions, never to grant anything.
  * Grok Bot runs on Cursor's agent platform, so its connector returns to cursor.com.
+ * Meta Muse is recognised by a muse.ai / meta.ai / meta.com redirect or client ID document. Names are not used: any
+ * client can call itself anything, and the result may be shown on the consent page.
  */
-export function detectClient(redirectUri: string): 'grok' | undefined {
-  let host: string;
-  try {
-    host = new URL(redirectUri).hostname;
-  } catch {
-    return undefined;
-  }
-  return host === 'cursor.com' || host.endsWith('.cursor.com') ? 'grok' : undefined;
+export function detectClient(redirectUri: string, client: { clientId?: string | null } = {}): 'grok' | 'muse' | undefined {
+  const hostOf = (value: string | null | undefined) => {
+    if (!value) return '';
+    try {
+      return new URL(value).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  };
+  const on = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
+  const redirectHost = hostOf(redirectUri);
+  if (on(redirectHost, 'cursor.com')) return 'grok';
+  const hosts = [redirectHost, hostOf(client.clientId)];
+  if (hosts.some((host) => on(host, 'muse.ai') || on(host, 'meta.ai') || on(host, 'meta.com'))) return 'muse';
+  return undefined;
 }

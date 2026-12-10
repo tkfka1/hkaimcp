@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { detectClient } from '../providers/index.ts';
+import { type ClientMetadataDocumentOptions, ClientMetadataError, fetchClientMetadataDocument, isClientIdUrl } from './cimd.ts';
 import { createRateLimiter, defaultRateLimits, type Limit, type LimitedEndpoint } from './rate-limit.ts';
 import { isValidRedirectUri, redirectKind, redirectLabel } from './redirect.ts';
 import type { Grant, OAuthClient, OAuthStore, PendingAuthorization } from './store.ts';
@@ -37,6 +38,12 @@ export interface OAuthServerOptions {
   rateLimits?: false | Partial<Record<LimitedEndpoint, Limit | false>>;
   /** Client authentication methods registration accepts. Default: none, client_secret_post, client_secret_basic. */
   authMethods?: Array<'none' | 'client_secret_post' | 'client_secret_basic'>;
+  /**
+   * Accept OAuth Client ID Metadata Documents (MCP 2025-11-25): a client whose client_id is an HTTPS URL is described
+   * by the JSON at that URL, without registering. The server fetches it (public addresses only, 5 KB, cached) and
+   * keeps it in the store as a client. Off by default; the store's client ids must allow URLs.
+   */
+  clientIdMetadataDocuments?: boolean | ClientMetadataDocumentOptions;
   /** Unix seconds; for tests. */
   now?: () => number;
 }
@@ -56,8 +63,10 @@ export interface PendingView {
   clientName: string | null;
   redirectLabel: string;
   redirectKind: 'web' | 'loopback' | 'app';
-  /** A known agent platform, guessed from the redirect URI. */
-  platform: 'grok' | undefined;
+  /** A known agent platform, guessed from the redirect URI or client. */
+  platform: 'grok' | 'muse' | undefined;
+  /** For a client ID metadata document client: the host that published it. Show it so the person knows who asks. */
+  clientIdHost: string | null;
   scopes: { name: string; description: string }[];
   expiresAt: number;
 }
@@ -156,6 +165,8 @@ export function createOAuthServer(options: OAuthServerOptions) {
   const consentUrl = new URL(options.consentUrl, origin);
   const blocked = [origin, consentUrl.origin, ...(options.blockedRedirectOrigins ?? [])];
   const resourceMetadataUrl = `${origin}/.well-known/oauth-protected-resource${resourcePath === '/' ? '' : resourcePath}`;
+  const cimd =
+    options.clientIdMetadataDocuments === true ? {} : options.clientIdMetadataDocuments ? options.clientIdMetadataDocuments : undefined;
 
   const resourceMetadata = {
     resource,
@@ -178,7 +189,41 @@ export function createOAuthServer(options: OAuthServerOptions) {
     token_endpoint_auth_methods_supported: authMethods,
     revocation_endpoint_auth_methods_supported: authMethods,
     authorization_response_iss_parameter_supported: true,
+    ...(cimd && { client_id_metadata_document_supported: true }),
   };
+
+  const isRegisteredId = (id: string) => /^[0-9a-f-]{36}$/.test(id);
+
+  /**
+   * A registered client, or a client ID metadata document client. `fresh` (authorization) fetches the document again
+   * once its cache time is over; token and revocation calls use the stored copy, so a grant keeps working.
+   */
+  async function loadClient(id: string, fresh: boolean): Promise<OAuthClient | undefined> {
+    if (isRegisteredId(id)) return store.getClient(id);
+    if (!cimd || !isClientIdUrl(id)) return undefined;
+    const cached = await store.getClient(id);
+    const expiresAt = Number(cached?.metadata?.expiresAt ?? 0);
+    if (cached && (!fresh || expiresAt > now())) return cached;
+    const doc = await fetchClientMetadataDocument(id, (uri) => isValidRedirectUri(uri, blocked), now(), cimd);
+    let scope: string | null = null;
+    try {
+      scope = parseScopes(doc.scope)?.join(' ') ?? null;
+    } catch {
+      scope = null; // Unknown scopes in the document: ask for the defaults.
+    }
+    const client: OAuthClient = {
+      id,
+      secretHash: null,
+      name: doc.name,
+      redirectUris: doc.redirectUris,
+      authMethod: 'none',
+      scope,
+      issuedAt: cached?.issuedAt ?? now(),
+      metadata: { source: 'client_id_metadata_document', fetchedAt: now(), expiresAt: doc.expiresAt, document: doc.document },
+    };
+    await store.saveClient(client);
+    return client;
+  }
 
   // `offline_access` (asked for by some clients, e.g. ChatGPT) is accepted and kept on the grant, never shown
   // as a permission: refresh tokens are always issued anyway.
@@ -270,7 +315,13 @@ export function createOAuthServer(options: OAuthServerOptions) {
     const params =
       request.method === 'POST' ? new URLSearchParams(await readLimited(request, MAX_FORM)) : new URL(request.url).searchParams;
     const clientId = params.get('client_id') ?? '';
-    const client = /^[0-9a-f-]{36}$/.test(clientId) ? await store.getClient(clientId) : undefined;
+    let client: OAuthClient | undefined;
+    try {
+      client = await loadClient(clientId, true);
+    } catch (error) {
+      if (error instanceof ClientMetadataError) return plainError(400, error.message);
+      throw error;
+    }
     // Without a valid client and redirect URI, show the error here instead of redirecting (RFC 6749 4.1.2.1).
     if (!client) return plainError(400, 'Unknown client_id. Register the client again.');
     const requested = params.get('redirect_uri');
@@ -327,7 +378,13 @@ export function createOAuthServer(options: OAuthServerOptions) {
     }
     // RFC 6749 5.2: 401 when the client authenticated with the Authorization header, otherwise 400 (as the MCP SDK does).
     const status = basic ? 401 : 400;
-    const client = id && /^[0-9a-f-]{36}$/.test(id) ? await store.getClient(id) : undefined;
+    let client: OAuthClient | undefined;
+    try {
+      client = id ? await loadClient(id, false) : undefined;
+    } catch (error) {
+      if (error instanceof ClientMetadataError) throw new OAuthError('invalid_client', error.message, status);
+      throw error;
+    }
     if (!client) throw new OAuthError('invalid_client', 'Unknown client', status);
     if (client.secretHash && !(secret && constantTimeEqual(hashToken(secret), client.secretHash))) {
       throw new OAuthError('invalid_client', 'Client authentication failed', status);
@@ -490,7 +547,8 @@ export function createOAuthServer(options: OAuthServerOptions) {
         clientName: client?.name ?? null,
         redirectLabel: redirectLabel(url),
         redirectKind: redirectKind(url) ?? 'web',
-        platform: detectClient(request.redirectUri),
+        platform: detectClient(request.redirectUri, { clientId: request.clientId }),
+        clientIdHost: isRegisteredId(request.clientId) ? null : URL.canParse(request.clientId) ? new URL(request.clientId).host : null,
         scopes: request.scopes.filter((name) => name !== OFFLINE).map((name) => ({ name, description: options.scopes[name] ?? name })),
         expiresAt: request.expiresAt,
       };

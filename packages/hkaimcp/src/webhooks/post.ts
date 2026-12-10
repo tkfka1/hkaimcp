@@ -9,13 +9,23 @@ export interface WebhookResponse {
   status: number;
   /** At most `maxResponseBytes` of the body, decoded as UTF-8. */
   body: string;
+  /** Response headers, lowercase names. Set by `nodeTransport`; test transports may leave it out. */
+  headers?: Record<string, string>;
 }
 
 export type Lookup = (hostname: string) => Promise<Destination[]>;
 
 /** Sends the request to an address that was already checked. Replace it in tests. */
 export type Transport = (
-  request: { url: URL; destination: Destination; body: string; headers: Record<string, string>; maxResponseBytes: number },
+  request: {
+    url: URL;
+    destination: Destination;
+    body: string;
+    headers: Record<string, string>;
+    maxResponseBytes: number;
+    /** Default POST. GET sends no body. */
+    method?: 'GET' | 'POST';
+  },
   signal: AbortSignal,
 ) => Promise<WebhookResponse>;
 
@@ -74,16 +84,16 @@ export async function resolveDestination(
   return first;
 }
 
-export const nodeTransport: Transport = ({ url, destination, body, headers, maxResponseBytes }, signal) =>
+export const nodeTransport: Transport = ({ url, destination, body, headers, maxResponseBytes, method = 'POST' }, signal) =>
   new Promise((resolve, reject) => {
     const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
     const outgoing = send(
       url,
       {
-        method: 'POST',
+        method,
         agent: false,
         signal,
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...headers },
+        headers: method === 'GET' ? headers : { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body), ...headers },
         lookup: (_hostname, options, done) => {
           if (options.all) done(null, [destination]);
           else done(null, destination.address, destination.family);
@@ -98,11 +108,19 @@ export const nodeTransport: Transport = ({ url, destination, body, headers, maxR
           else chunks.push(chunk);
         });
         response.once('error', reject);
-        response.once('end', () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+        response.once('end', () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+            headers: Object.fromEntries(
+              Object.entries(response.headers).map(([name, value]) => [name, Array.isArray(value) ? value.join(', ') : (value ?? '')]),
+            ),
+          }),
+        );
       },
     );
     outgoing.once('error', reject);
-    outgoing.end(body);
+    outgoing.end(method === 'GET' ? undefined : body);
   });
 
 /**
@@ -126,6 +144,31 @@ export async function postWebhook(
     return await transport({ url: target, destination, body, headers, maxResponseBytes }, combined);
   } catch (error) {
     if (deadline.signal.aborted && !signal?.aborted) throw new HkaimcpError('timeout', 'Webhook did not answer in time', { cause: error });
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * GET a URL with the same SSRF guard, pinned DNS, timeout and size cap as `postWebhook` (no redirects followed).
+ * Used to fetch documents a client points at, such as OAuth client ID metadata documents.
+ */
+export async function getUrl(
+  url: string | URL,
+  headers: Record<string, string>,
+  { policy = 'public', timeoutMs = 5_000, maxResponseBytes = 5_120, signal, lookup, transport = nodeTransport }: PostOptions = {},
+): Promise<WebhookResponse> {
+  const target = parseCallbackUrl(typeof url === 'string' ? url : url.href, policy);
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(new DOMException('Request timed out', 'TimeoutError')), timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  try {
+    const destination = await resolveDestination(target, { policy, signal: combined, ...(lookup && { lookup }) });
+    return await transport({ url: target, destination, body: '', headers, maxResponseBytes, method: 'GET' }, combined);
+  } catch (error) {
+    if (deadline.signal.aborted && !signal?.aborted)
+      throw new HkaimcpError('timeout', 'The server did not answer in time', { cause: error });
     throw error;
   } finally {
     clearTimeout(timer);

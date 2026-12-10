@@ -38,6 +38,7 @@ function service(variant: Variant = {}): typeof fetch {
     consentUrl: `${BASE}/oauth/consent`,
     scopes: { read: 'Read', write: 'Write' },
     store: memoryStore(),
+    clientIdMetadataDocuments: true,
   });
   const notifier = createNotifier({
     store: memoryNotifyStore(),

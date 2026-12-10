@@ -1,5 +1,6 @@
 export { type AddressPolicy, type Destination, isAllowedAddress, isPrivateAddress, parseCallbackUrl } from './address.ts';
 export {
+  getUrl,
   type Lookup,
   nodeTransport,
   type PostOptions,

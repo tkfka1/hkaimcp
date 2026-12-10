@@ -74,6 +74,12 @@ const redirectTo = await oauth.approve(requestId, { subject: userId, scopes: ['r
 - 이미 운영 중인 OAuth를 옮길 때: `tokenFormats`로 기존 토큰 형식(`ko_` 등)을 유지하고, 기존 표를 읽는 `OAuthStore`를 만들면
   연결된 클라이언트가 끊기지 않습니다. `authMethods`로 받을 클라이언트 인증 방식을 제한합니다.
 - `offline_access`를 요청해도 받습니다. 권한 목록에는 나오지 않고 grant에만 남습니다.
+- `clientIdMetadataDocuments: true`: client_id가 HTTPS 주소인 클라이언트(OAuth Client ID Metadata Documents, MCP 2025-11-25)는
+  등록 없이 그 주소의 JSON으로 확인합니다. 공개 주소만, 5 KB까지, `Cache-Control`대로(5분~하루) 저장소에 보관합니다.
+  `client_id`가 자기 주소와 같아야 하고, secret은 받지 않으며, redirect는 문서에 적힌 것만 씁니다.
+  승인 화면에는 `view.clientIdHost`(문서를 올린 곳)를 보여 주세요. 저장소의 client id 칸이 URL을 받아야 합니다.
+- `view.platform`: 돌아갈 주소나 client_id 도메인으로 알아본 플랫폼(`grok`: cursor.com, `muse`: muse.ai·meta.ai·meta.com).
+  앱이 밝힌 이름은 쓰지 않습니다.
 - 횟수 제한: 등록 시간당 20회, authorize 15분당 100회, token·revoke 15분당 50회(IP별). 넘으면 `429`와 `Retry-After`.
   `rateLimits`로 바꾸거나 `false`로 끕니다. 메모리에 세므로 프로세스마다 따로이고 재시작하면 초기화됩니다.
 

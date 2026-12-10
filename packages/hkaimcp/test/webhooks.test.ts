@@ -6,6 +6,7 @@ import { HkaimcpError, type HkaimcpErrorCode } from '../src/errors.ts';
 import {
   defaultRetryPolicy,
   deliveryOutcome,
+  getUrl,
   isAllowedAddress,
   type Lookup,
   nodeTransport,
@@ -143,12 +144,13 @@ describe('postWebhook guard', () => {
 
 describe('nodeTransport over real HTTP', () => {
   let port = 0;
-  let last: { headers: IncomingMessage['headers']; body: string; host: string | undefined } | undefined;
+  let last: { headers: IncomingMessage['headers']; body: string; host: string | undefined; method: string | undefined } | undefined;
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
-    last = { headers: req.headers, body: Buffer.concat(chunks).toString(), host: req.headers.host };
+    last = { headers: req.headers, body: Buffer.concat(chunks).toString(), host: req.headers.host, method: req.method };
     if (req.url === '/big') res.end('x'.repeat(10_000));
+    else if (req.url === '/doc') res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=60' }).end('{"a":1}');
     else res.writeHead(202).end('ok');
   });
   before(async () => {
@@ -171,11 +173,34 @@ describe('nodeTransport over real HTTP', () => {
         transport: pinned,
       },
     );
-    assert.deepEqual(response, { status: 202, body: 'ok' });
+    assert.deepEqual([response.status, response.body], [202, 'ok']);
+    assert.equal(last?.method, 'POST');
     assert.equal(last?.body, '{"hello":"세계"}');
     assert.equal(last?.headers['content-type'], 'application/json');
     assert.equal(last?.headers['idempotency-key'], 'evt_1');
     assert.equal(last?.host, `nas.lan:${port}`);
+  });
+
+  it('GETs with no body and returns the response headers (getUrl)', async () => {
+    const response = await getUrl(
+      `http://nas.lan:${port}/doc`,
+      { Accept: 'application/json' },
+      {
+        policy: 'local',
+        lookup: resolvesTo(v4('192.168.0.5')),
+        transport: pinned,
+      },
+    );
+    assert.deepEqual([response.status, response.body, response.headers?.['cache-control']], [200, '{"a":1}', 'max-age=60']);
+    assert.equal(last?.method, 'GET');
+    assert.equal(last?.body, '');
+    assert.equal(last?.headers['content-type'], undefined);
+    assert.equal(last?.headers.accept, 'application/json');
+    await assert.rejects(getUrl('https://10.0.0.1/doc', {}, { transport: pinned }), code('insecure_url'));
+    await assert.rejects(
+      getUrl('https://intranet.example/doc', {}, { lookup: resolvesTo(v4('10.0.0.1')), transport: pinned }),
+      code('blocked_address'),
+    );
   });
 
   it('fails when the response is larger than the cap', async () => {

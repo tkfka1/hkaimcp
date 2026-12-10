@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+- OAuth Client ID Metadata Documents (MCP 2025-11-25), opt-in with `clientIdMetadataDocuments: true`: a client whose
+  client_id is an HTTPS URL is described by the JSON at that URL, without registering. The server fetches it with the
+  webhook SSRF guard (public addresses, pinned DNS, 5 KB, 5 s), checks that its `client_id` is its own URL, that it has
+  no secret and uses `none`, and that its redirect URIs pass the usual rules; caches it per `Cache-Control`
+  (5 minutes to a day) as a client in the store. Token and revocation calls use the stored copy.
+- `PendingView.clientIdHost` (who published the document) and `platform: 'muse'` (muse.ai, meta.ai, meta.com redirect or
+  client ID). `detectClient(redirectUri, { clientId })`.
+- `sqliteStore.saveClient` replaces a client with the same id; `OAuthStore.saveClient` must do the same.
+- `getUrl` (`hkaimcp/webhooks`): a GET with the same SSRF guard as `postWebhook`; responses carry `headers`.
+- `hkaimcp check`: new should check `client-id-metadata-documents`.
+
 ## 0.7.0
 
 - `hkaimcp check <MCP URL>`: a conformance check for a running MCP service, in any language. It checks the 401 and

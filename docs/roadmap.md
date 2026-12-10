@@ -31,4 +31,8 @@ Python 등 다른 언어로 만든 서비스도 `hkaimcp check`로 같은 동작
   키를 바꿀 때는 새 키를 "교체 대기"로 두고, 테스트 웹훅이 2xx를 받으면 적용합니다. 그 전까지는 옛 루틴으로 보냅니다.
   Grok은 같은 URL의 키를 먼저 바꾸므로, 교체 대기 중의 401·403은 실패로 치지 않습니다. (템플릿의 `prepare_grok_webhook`)
 - **OpenAI dots**: 구독은 7일 안에 다시 해야 유지됩니다. 키가 바뀌면 5분 동안 옛 키로도 함께 서명합니다(`previousSecret`).
-- **Meta Muse**: 밀어 넣기가 없습니다. 예약 작업이 `list_unread_activity` 같은 도구를 부르게 안내합니다.
+- **Meta Muse**(2026-12-11, Muse에게 직접 물어 확인): 커스텀 커넥터는 OAuth 동적 등록(DCR)을 씁니다(client ID metadata document는 안 씀).
+  MCP `instructions`는 읽지 않고, 도구 결과는 지시가 아니라 데이터로 다룹니다. 그래서 알림 설정 안내는 앱이 아니라 사람에게 보여야 합니다:
+  사람이 Muse에게 "30분마다 `list_unread_activity`로 새 알림을 확인하고 알려 줘"라고 하면, 앱을 닫아도 도는 반복 작업(cron)이 생기고
+  결과를 채팅과 푸시로 보냅니다. 밀어 넣기(웹훅, MCP events)는 없습니다. 한 번 호출에 45초가 넘으면 실패합니다.
+  `readOnlyHint` 같은 표시와 상관없이 쓰기 도구는 실행 전에 사람에게 확인받습니다. (hkwallet이 이 방식)

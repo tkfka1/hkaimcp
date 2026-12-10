@@ -11,9 +11,10 @@
 | 5 | 등용문: OAuth·알림을 hkaimcp 0.4로 교체, 도구 이름 통일 | 완료 |
 | 6 | hkwallet: OAuth 횟수 제한([PR #1](https://github.com/hkyo-lab/hkwallet/pull/1)), 알림 엔진을 `hkaimcp/notify` 0.6으로 교체([PR #2](https://github.com/hkyo-lab/hkwallet/pull/2)) | 완료 |
 | 7 | kongroo-dot: 웹훅 전송·서명([PR #55](https://github.com/hkyo-lab/kongroo-dot/pull/55)), OAuth 서버를 hkaimcp 0.5로 교체([PR #56](https://github.com/hkyo-lab/kongroo-dot/pull/56)) | 완료 |
-| 8 | 적합성 검사 CLI, OAuth Client ID Metadata Documents, PostgreSQL 저장소 | 예정 |
+| 8 | 적합성 검사 `hkaimcp check`(0.7) | 완료 |
+| 9 | OAuth Client ID Metadata Documents, PostgreSQL 저장소 | 예정 |
 
-Python 서비스는 7단계의 적합성 검사로 같은 동작을 확인할 수 있습니다. 표준 스택은 [stack.md](stack.md)입니다.
+Python 등 다른 언어로 만든 서비스도 `hkaimcp check`로 같은 동작을 확인할 수 있습니다. 표준 스택은 [stack.md](stack.md)입니다.
 
 ## 서비스 적용 메모
 

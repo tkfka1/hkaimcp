@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0
+
+- `hkaimcp check <MCP URL>`: a conformance check for a running MCP service, in any language. It checks the 401 and
+  `WWW-Authenticate`, protected resource and authorization server metadata (RFC 9728, RFC 8414), PKCE S256, OAuth errors
+  for a bad token or code, and that an unknown client's redirect is never followed. `HKAIMCP_TOKEN` adds the MCP checks
+  (initialize, tool names and schemas, `readOnlyHint`, `events/list`); `--register` registers a client to check redirect
+  rules and that PKCE is required. A key-only service (no OAuth) gets one `should` failure instead of the OAuth checks.
+  Run it with `npx -y --package <release tgz URL> hkaimcp check <url>`.
+- `hkaimcp/check`: `checkService(url, options)` and `formatReport(report)` for the same check in code.
+
 ## 0.6.0
 
 For services moving an existing notification engine onto `hkaimcp/notify` (first used by hkwallet):

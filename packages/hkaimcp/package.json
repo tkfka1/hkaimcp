@@ -1,6 +1,6 @@
 {
   "name": "hkaimcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Connect an MCP server to Grok Bot, Paseo Hub, OpenAI dots, Meta Muse and webhooks: OAuth 2.1 for MCP, signed delivery, SSRF guard, MCP events.",
   "license": "MIT",
   "author": "hankyo (https://github.com/tkfka1)",
@@ -25,6 +25,9 @@
     "ai-agents"
   ],
   "type": "module",
+  "bin": {
+    "hkaimcp": "./dist/cli.js"
+  },
   "engines": {
     "node": ">=22.13"
   },
@@ -65,6 +68,10 @@
     "./mcp": {
       "types": "./dist/mcp/index.d.ts",
       "default": "./dist/mcp/index.js"
+    },
+    "./check": {
+      "types": "./dist/check/index.d.ts",
+      "default": "./dist/check/index.js"
     },
     "./package.json": "./package.json"
   },

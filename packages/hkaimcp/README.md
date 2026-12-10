@@ -160,6 +160,25 @@ verifyGrokWebhook(req.headers['x-grokbot-signature'], rawBody, secret);
 verifyStandardWebhook({ headers: req.headers, body: rawBody, secret: 'whsec_...' });
 ```
 
+### 서비스 점검 (`hkaimcp check`)
+
+돌고 있는 MCP 서비스가 Claude, ChatGPT(dots), Grok Bot, Codex 같은 클라이언트가 기대하는 대로 답하는지 봅니다.
+어떤 언어로 만든 서비스든 주소만 있으면 됩니다.
+
+```sh
+npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.7.0/hkaimcp-0.7.0.tgz \
+  hkaimcp check https://내-서비스/mcp
+```
+
+- 기본: 토큰 없는 요청의 401과 `WWW-Authenticate`, 보호 리소스·인가 서버 메타데이터(RFC 9728, 8414), PKCE S256,
+  잘못된 토큰·코드에 대한 오류, 등록되지 않은 redirect로 보내지 않는지. 읽기와 거절될 요청만 보냅니다.
+- `HKAIMCP_TOKEN=<토큰이나 키>`: MCP로 연결해 `initialize`, 도구 목록(이름 규칙, 스키마, `readOnlyHint`), `events/list`까지 봅니다.
+- `--register`: 클라이언트를 실제로 등록해 redirect 검사와 PKCE 필수 여부를 봅니다(등록 기록이 남습니다).
+- `--json`으로 결과를 JSON으로, `--strict`면 should 실패도 종료 코드 1입니다. 기본은 must 실패만 1입니다.
+- OAuth 없이 키만 받는 서비스(Codex, Claude Code용)는 OAuth 검사를 건너뛰고 `oauth-offered`(should) 하나만 실패로 표시합니다.
+
+코드에서는 `checkService(url, { token, register })`(`hkaimcp/check`)로 같은 검사를 돌립니다.
+
 ## 하위 경로
 
 | 경로                | 내용                                                                                   |
@@ -168,6 +187,7 @@ verifyStandardWebhook({ headers: req.headers, body: rawBody, secret: 'whsec_...'
 | `hkaimcp/signing`   | Grok 서명, Standard Webhooks 서명·검증, 키 만들기                                      |
 | `hkaimcp/providers` | 공급자 정의, `getProvider`, `detectClient`(OAuth redirect로 Grok Bot 판별)             |
 | `hkaimcp/events`    | MCP events 서버 쪽 도우미                                                              |
+| `hkaimcp/check`     | `checkService`, `formatReport`: 돌고 있는 MCP 서비스 점검(`hkaimcp check` 명령)           |
 
 오류는 모두 `HkaimcpError`이고 `code`로 구분합니다: `invalid_url`, `insecure_url`, `blocked_address`, `unresolvable`,
 `invalid_secret`, `response_too_large`, `challenge_failed`, `timeout`.

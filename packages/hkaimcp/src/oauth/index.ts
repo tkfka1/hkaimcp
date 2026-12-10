@@ -1,3 +1,10 @@
+export {
+  type ClientMetadataDocument,
+  type ClientMetadataDocumentOptions,
+  ClientMetadataError,
+  fetchClientMetadataDocument,
+  isClientIdUrl,
+} from './cimd.ts';
 export { createRateLimiter, defaultRateLimits, type Limit, type LimitedEndpoint } from './rate-limit.ts';
 export { isValidRedirectUri, type RedirectKind, redirectKind, redirectLabel } from './redirect.ts';
 export {

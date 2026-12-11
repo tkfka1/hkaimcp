@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
+import pg from 'pg';
 import { z } from 'zod';
 import { registerNotificationTools } from '../src/mcp/index.ts';
 import { createNotifier, memoryNotifyStore, type Notifier, type NotifyStore, sqliteNotifyStore } from '../src/notify/index.ts';
@@ -594,4 +598,61 @@ describe('registerNotificationTools', () => {
     assert.ok(refused instanceof McpError);
     assert.equal(refused.code, -32602);
   });
+});
+
+describe('several processes deliver each notification once (claimDue)', () => {
+  const shared: [string, () => Promise<[NotifyStore, NotifyStore, () => Promise<void>]>][] = [
+    [
+      'sqlite file, two connections',
+      async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hk-claim-'));
+        const open = () => {
+          const db = new DatabaseSync(join(dir, 'notify.db'));
+          db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000');
+          return db;
+        };
+        const a = open();
+        const b = open();
+        return [sqliteNotifyStore(a), sqliteNotifyStore(b), async () => (a.close(), b.close())];
+      },
+    ],
+  ];
+  const pool = testPool;
+  if (pool)
+    shared.push([
+      'postgres, two pools',
+      async () => {
+        const schema = freshSchema();
+        const other = new pg.Pool({ connectionString: process.env.HKAIMCP_TEST_POSTGRES });
+        return [postgresNotifyStore(pool, { schema }), postgresNotifyStore(other, { schema }), () => other.end()];
+      },
+    ]);
+
+  for (const [name, make] of shared) {
+    it(name, async () => {
+      const hooks = await receiver();
+      const [storeA, storeB, done] = await make();
+      try {
+        const a = createNotifier({ store: storeA, events: EVENTS, serviceName: 'A', policy: 'local', post: hooks.post });
+        const b = createNotifier({ store: storeB, events: EVENTS, serviceName: 'B', policy: 'local', post: hooks.post });
+        const added = await a.addWebhook('alice', { url: hooks.url('/multi'), provider: 'bearer', secret: 'bearer-key-0123456789' });
+        const tested = await a.test('alice', { targetId: added.id });
+        assert.equal(tested.status, 200);
+        hooks.hits.length = 0;
+        const ids: string[] = [];
+        for (let n = 0; n < 20; n++) ids.push((await a.emit('alice', 'item.created', { n })) as string);
+        let rounds = 0;
+        while (rounds++ < 20) {
+          const [x, y] = await Promise.all([a.deliverDue(5), b.deliverDue(5)]);
+          if (!x && !y) break;
+        }
+        const got = hooks.at('/multi').map((hit) => JSON.parse(hit.body).id as string);
+        assert.equal(got.length, 20, 'no notification sent twice');
+        assert.deepEqual([...new Set(got)].sort(), [...ids].sort(), 'every notification sent');
+      } finally {
+        await done();
+        await hooks.close();
+      }
+    });
+  }
 });

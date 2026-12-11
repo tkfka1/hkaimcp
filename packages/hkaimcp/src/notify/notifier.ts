@@ -30,6 +30,11 @@ export interface NotifierOptions {
   /** Overrides for `postWebhook` (tests route requests to a local server). */
   post?: PostOptions;
   retry?: RetryPolicy;
+  /**
+   * How long a delivery taken by `deliverDue` stays with this process (stores with `claimDue`). Longer than one send
+   * (8 s timeout by default). Default 60 s.
+   */
+  leaseMs?: number;
   /** Most targets one owner may have (webhooks, subscriptions, providers). Default 20. */
   maxTargets?: number;
   /**
@@ -90,6 +95,7 @@ export function createNotifier(options: NotifierOptions) {
   const post: PostOptions = { policy, ...options.post };
   const retry = options.retry ?? defaultRetryPolicy;
   const eventNames = options.events.map((event) => event.name);
+  const leaseMs = options.leaseMs ?? 60_000;
   const maxTargets = options.maxTargets ?? 20;
 
   const providerOf = (target: Pick<NotifyTarget, 'provider'>): PushProvider => {
@@ -259,8 +265,18 @@ export function createNotifier(options: NotifierOptions) {
       if (running) return 0;
       running = true;
       try {
-        const due = await store.dueDeliveries(Date.now(), limit);
-        for (const delivery of due) {
+        // With claimDue (built-in stores), take one delivery at a time under a lease, so several processes can deliver
+        // without sending the same one twice. Without it, read the due list (one process only).
+        const next = async (): Promise<NotifyDelivery[]> => {
+          const now = Date.now();
+          return store.claimDue ? store.claimDue(now, 1, now + leaseMs) : [];
+        };
+        const due = store.claimDue ? [] : await store.dueDeliveries(Date.now(), limit);
+        let sent = 0;
+        for (let i = 0; i < limit; i++) {
+          const delivery = store.claimDue ? (await next())[0] : due[i];
+          if (!delivery) break;
+          sent++;
           const target = await store.getTarget(delivery.targetId);
           const event = await store.getEvent(delivery.eventId);
           const attempts = delivery.attempts + 1;
@@ -282,7 +298,7 @@ export function createNotifier(options: NotifierOptions) {
             }
           }
         }
-        return due.length;
+        return sent;
       } finally {
         running = false;
       }

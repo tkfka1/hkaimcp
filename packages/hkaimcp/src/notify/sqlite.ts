@@ -82,6 +82,10 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
       'INSERT INTO notify_deliveries (id, owner, event_id, target_id, state, due_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
     ),
     due: db.prepare("SELECT data FROM notify_deliveries WHERE state = 'queued' AND due_at <= ? ORDER BY due_at LIMIT ?"),
+    // One statement under SQLite's write lock, so two processes on the same file never take the same delivery.
+    claim: db.prepare(`UPDATE notify_deliveries SET due_at = ?, data = json_set(data, '$.dueAt', ?)
+      WHERE id IN (SELECT id FROM notify_deliveries WHERE state = 'queued' AND due_at <= ? ORDER BY due_at, rowid LIMIT ?)
+      RETURNING data`),
     delivery: db.prepare('SELECT data FROM notify_deliveries WHERE id = ?'),
     updateDelivery: db.prepare('UPDATE notify_deliveries SET state = ?, due_at = ?, data = ? WHERE id = ?'),
     deliveries: db.prepare(
@@ -185,6 +189,7 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
         for (const statement of q.removeReader) statement.run(owner, reader);
       }),
     dueDeliveries: (now, limit) => q.due.all(now, limit).map((row) => parse<NotifyDelivery>(row)),
+    claimDue: (now, limit, leaseUntil) => q.claim.all(leaseUntil, leaseUntil, now, limit).map((row) => parse<NotifyDelivery>(row)),
     updateDelivery(id, change) {
       const current = maybe<NotifyDelivery>(q.delivery.get(id));
       if (!current) return;

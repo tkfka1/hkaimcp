@@ -139,8 +139,8 @@ export function postgresStore(pool: PgPool, options: PostgresStoreOptions = {}):
 }
 
 /**
- * Notification store on PostgreSQL. Run `deliverDue` (or `start`) in one process: due deliveries are not claimed,
- * so two processes would both send them.
+ * Notification store on PostgreSQL. Several processes can run `deliverDue` (or `start`): each takes deliveries with
+ * `claimDue` (FOR UPDATE SKIP LOCKED), so a delivery is sent by one of them.
  */
 export function postgresNotifyStore(pool: PgPool, options: PostgresStoreOptions = {}): NotifyStore {
   const { schema, t } = names(options);
@@ -269,6 +269,14 @@ export function postgresNotifyStore(pool: PgPool, options: PostgresStoreOptions 
       rows<NotifyDelivery>(
         `SELECT data FROM ${t('notify_deliveries')} WHERE state = 'queued' AND due_at <= $1 ORDER BY due_at, seq LIMIT $2`,
         [now, limit],
+      ),
+    claimDue: (now, limit, leaseUntil) =>
+      rows<NotifyDelivery>(
+        `UPDATE ${t('notify_deliveries')} SET due_at = $3, data = jsonb_set(data, '{dueAt}', to_jsonb($3::bigint))
+         WHERE id IN (SELECT id FROM ${t('notify_deliveries')} WHERE state = 'queued' AND due_at <= $1
+                      ORDER BY due_at, seq LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING data`,
+        [now, limit, leaseUntil],
       ),
     updateDelivery: async (id, change) =>
       void (await run(`UPDATE ${t('notify_deliveries')} SET state = $1, due_at = $2, data = data || $3::jsonb WHERE id = $4`, [

@@ -184,7 +184,8 @@ const notifier = createNotifier({ ..., store: postgresNotifyStore(pool) });
 - 표(`oauth_*`, `notify_*`)는 처음 쓸 때 만듭니다. 여러 프로세스가 함께 시작해도 되게 advisory lock 안에서 만듭니다.
 - `{ schema: 'mcp' }`로 다른 스키마에 둘 수 있습니다.
 - 승인, 코드 사용, refresh 회전, 재시도는 한 문장의 조건부 UPDATE/DELETE라 동시에 와도 하나만 됩니다.
-- 알림 보내기(`deliverDue`, `start`)는 한 프로세스에서만 돌리세요. 보낼 건을 나눠 갖지 않아 두 곳에서 돌리면 두 번 갑니다.
+- 알림 보내기(`deliverDue`, `start`)를 여러 프로세스에서 돌려도 됩니다. 저장소가 보낼 건을 하나씩 선점(`claimDue`, `FOR UPDATE SKIP LOCKED`)해서
+  한 곳만 보냅니다. 보내다 멈춘 건은 60초(`leaseMs`) 뒤 다시 보냅니다(최소 한 번 전달).
 - 메모리·SQLite·PostgreSQL 저장소가 같은 규칙을 지키는지 `test/store-contract.test.ts`로 확인합니다. 직접 만든 저장소도 같은 시험을 돌릴 수 있습니다.
 
 ### Meta Muse (웹훅 없는 앱)

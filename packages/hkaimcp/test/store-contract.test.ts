@@ -273,6 +273,33 @@ for (const [name, make] of notifyStores) {
       assert.equal(await store.getReader('bob', 'grant:a'), undefined);
     });
 
+    it('claimDue: takes due deliveries once, until the lease passes', async () => {
+      const store = make();
+      assert.ok(store.claimDue, 'the built-in stores claim');
+      const claim = store.claimDue.bind(store);
+      await store.addEvent(event('e1', 'alice', '2026-12-01T00:00:00Z'), [
+        delivery('d1', 'alice', 'e1', 't1', 10),
+        delivery('d2', 'alice', 'e1', 't1', 20),
+        delivery('d3', 'alice', 'e1', 't1', 30),
+        delivery('d4', 'alice', 'e1', 't1', 5_000),
+      ]);
+      const [first, second] = await Promise.all([claim(100, 2, 1_000), claim(100, 2, 1_000)]);
+      const taken = [...(first ?? []), ...(second ?? [])].map((d) => d.id).sort();
+      assert.deepEqual(taken, ['d1', 'd2', 'd3'], 'each due delivery once, d4 is not due');
+      assert.equal((first ?? [])[0]?.dueAt, 1_000, 'returned with the lease');
+      assert.deepEqual(await claim(900, 10, 2_000), [], 'nothing while leased');
+      assert.deepEqual(
+        (await store.dueDeliveries(900, 10)).map((d) => d.id),
+        [],
+      );
+      await store.updateDelivery('d1', { attempts: 1, state: 'delivered', dueAt: 1_000, lastStatus: 200, updatedAt: 'x' });
+      assert.deepEqual(
+        (await claim(1_000, 10, 2_000)).map((d) => d.id).sort(),
+        ['d2', 'd3'],
+        'after the lease the unfinished ones are due again; delivered ones are not',
+      );
+    });
+
     it('deliveries: due in order, update keeps the rest, retry only failed ones of the owner, filters, delete and purge', async () => {
       const store = make();
       await store.saveTarget(target('t1', 'alice'));

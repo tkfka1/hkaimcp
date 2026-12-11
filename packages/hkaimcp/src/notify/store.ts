@@ -133,6 +133,12 @@ export interface NotifyStore {
   removeReader?(owner: string, reader: string): MaybePromise<void>;
 
   dueDeliveries(now: number, limit: number): MaybePromise<NotifyDelivery[]>;
+  /**
+   * Take up to `limit` due deliveries for this process: in one atomic step, return them and set their `dueAt` to
+   * `leaseUntil`, so another process does not take them too. If this process stops before updating them, they are due
+   * again once the lease passes (delivery is at least once). Optional: without it, run `deliverDue` in one process.
+   */
+  claimDue?(now: number, limit: number, leaseUntil: number): MaybePromise<NotifyDelivery[]>;
   updateDelivery(id: string, change: Pick<NotifyDelivery, 'attempts' | 'state' | 'dueAt' | 'lastStatus' | 'updatedAt'>): MaybePromise<void>;
   /** Newest first. */
   deliveries(
@@ -228,6 +234,15 @@ export function memoryNotifyStore(): NotifyStore {
         .sort((a, b) => a.dueAt - b.dueAt)
         .slice(0, limit)
         .map(copy),
+    claimDue: (now, limit, leaseUntil) =>
+      [...deliveries.values()]
+        .filter((d) => d.state === 'queued' && d.dueAt <= now)
+        .sort((a, b) => a.dueAt - b.dueAt)
+        .slice(0, limit)
+        .map((d) => {
+          d.dueAt = leaseUntil;
+          return copy(d);
+        }),
     updateDelivery(id, change) {
       const d = deliveries.get(id);
       if (d) Object.assign(d, change);

@@ -18,5 +18,6 @@ export {
   type NotifyEvent,
   type NotifyStore,
   type NotifyTarget,
+  type ReadPosition,
   type TargetKind,
 } from './store.ts';

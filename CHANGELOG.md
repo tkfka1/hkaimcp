@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.0
+
+Unread activity per connection, for services with more than one polling app (first found on hkwallet with Meta Muse).
+
+- `notifier.unread(owner, { reader })`: each reader (an MCP connection, e.g. `grant:<id>`) keeps its own place. It gets
+  every event once, and another app reading no longer hides events from it. The place moves on every call, also with
+  `markRead: false` (Meta Muse always sends that, so it kept getting the same events); `markRead` now only sets the
+  owner-wide read mark. A reader's first call starts one day back (`since`).
+- `types` (event names) and `filter(event)` choose what is returned; events left out still count as passed for that reader.
+- `registerNotificationTools`: `list_unread_activity` reads with `reader: subscriber` and takes `types`;
+  the new context option `unreadFilter` lets a service leave events out per connection.
+- Stores: optional `getReadPosition` / `setReadPosition` (`ReadPosition`). Memory, SQLite (`notify_read_positions`) and
+  PostgreSQL have them; `removeOwner` removes them and `purge` drops positions not updated since the cutoff. A custom
+  store without them keeps the owner-wide behaviour. Store contract test added.
+
 ## 0.9.0
 
 - `hkaimcp/postgres`: `postgresStore(pool)` and `postgresNotifyStore(pool)` for PostgreSQL. No driver bundled; any

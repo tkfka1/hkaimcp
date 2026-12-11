@@ -195,6 +195,11 @@ Muse는 MCP `instructions`를 읽지 않고 도구 결과를 지시로 받지 �
   승인 화면과 연결 화면에 보여 주세요(`view.platform === 'muse'`).
 - `registerNotificationTools(server, notifier, { ..., onPoll })`: 그 연결이 `list_unread_activity`를 부를 때마다 불립니다.
   시각을 남겨 두면 "정기 확인 · 10분 전"처럼 실제로 확인하는지 보여 줄 수 있습니다.
+- 안 읽은 알림은 **연결마다 따로** 셉니다(0.10). `list_unread_activity`는 그 연결(`subscriber`)이 어디까지 받았는지 기억해
+  같은 알림을 두 번 주지 않고, 다른 앱이 먼저 읽어도 이 연결 몫은 그대로 남습니다. Muse는 `markRead: false`로 부르는데,
+  그래도 자리는 옮깁니다(`markRead`는 주인 전체의 읽음 표시만 정합니다). 처음 부르는 연결은 하루 전부터 받습니다.
+- `types`로 받을 이벤트 이름을 고르고, 서비스는 `unreadFilter`로 더 거릅니다(예: 그 앱이 연결됐다는 알림 빼기).
+  코드에서는 `notifier.unread(owner, { reader, types, filter, since })`.
 - 안 읽은 알림은 읽을 때까지 남아 있어, 확인 사이에 생긴 알림도 놓치지 않습니다.
 
 ### 서비스 점검 (`hkaimcp check`)

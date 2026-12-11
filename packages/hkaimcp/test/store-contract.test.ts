@@ -227,6 +227,28 @@ for (const [name, make] of notifyStores) {
       );
     });
 
+    it('read positions: per owner and reader, replace, removeOwner, purge by updatedAt', async () => {
+      const store = make();
+      assert.ok(store.getReadPosition && store.setReadPosition, 'built-in stores keep read positions');
+      assert.equal(await store.getReadPosition('alice', 'grant:a'), undefined);
+      await store.setReadPosition('alice', 'grant:a', { at: '2026-12-01T00:00:01Z', ids: ['e1'], updatedAt: '2026-12-01T00:00:00Z' });
+      await store.setReadPosition('alice', 'grant:a', { at: '2026-12-01T00:00:02Z', ids: ['e2', 'e3'], updatedAt: '2026-12-03T00:00:00Z' });
+      await store.setReadPosition('alice', 'grant:b', { at: '2026-12-01T00:00:01Z', ids: [], updatedAt: '2026-12-01T00:00:00Z' });
+      await store.setReadPosition('bob', 'grant:a', { at: '2026-12-01T00:00:09Z', ids: ['x'], updatedAt: '2026-12-03T00:00:00Z' });
+      assert.deepEqual(await store.getReadPosition('alice', 'grant:a'), {
+        at: '2026-12-01T00:00:02Z',
+        ids: ['e2', 'e3'],
+        updatedAt: '2026-12-03T00:00:00Z',
+      });
+      assert.equal((await store.getReadPosition('bob', 'grant:a'))?.at, '2026-12-01T00:00:09Z');
+      await store.purge('2026-12-02T00:00:00Z', Date.now());
+      assert.equal(await store.getReadPosition('alice', 'grant:b'), undefined, 'not updated since before');
+      assert.ok(await store.getReadPosition('alice', 'grant:a'));
+      await store.removeOwner('alice');
+      assert.equal(await store.getReadPosition('alice', 'grant:a'), undefined);
+      assert.ok(await store.getReadPosition('bob', 'grant:a'));
+    });
+
     it('deliveries: due in order, update keeps the rest, retry only failed ones of the owner, filters, delete and purge', async () => {
       const store = make();
       await store.saveTarget(target('t1', 'alice'));

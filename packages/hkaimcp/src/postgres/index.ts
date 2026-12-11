@@ -1,4 +1,4 @@
-import type { GrokPending, NotifyDelivery, NotifyEvent, NotifyStore, NotifyTarget } from '../notify/store.ts';
+import type { GrokPending, NotifyDelivery, NotifyEvent, NotifyStore, NotifyTarget, ReadPosition } from '../notify/store.ts';
 import type { Grant, OAuthClient, OAuthStore, PendingAuthorization } from '../oauth/store.ts';
 
 /**
@@ -161,7 +161,9 @@ export function postgresNotifyStore(pool: PgPool, options: PostgresStoreOptions 
        id TEXT PRIMARY KEY, seq BIGSERIAL, owner TEXT NOT NULL, event_id TEXT NOT NULL, target_id TEXT NOT NULL,
        state TEXT NOT NULL, due_at BIGINT NOT NULL, data JSONB NOT NULL);
      CREATE INDEX IF NOT EXISTS notify_deliveries_due ON ${t('notify_deliveries')} (state, due_at);
-     CREATE INDEX IF NOT EXISTS notify_deliveries_owner ON ${t('notify_deliveries')} (owner, state);`,
+     CREATE INDEX IF NOT EXISTS notify_deliveries_owner ON ${t('notify_deliveries')} (owner, state);
+     CREATE TABLE IF NOT EXISTS ${t('notify_read_positions')} (
+       owner TEXT NOT NULL, reader TEXT NOT NULL, updated_at TEXT NOT NULL, data JSONB NOT NULL, PRIMARY KEY (owner, reader));`,
   );
   const rows = async <T>(text: string, values: unknown[]): Promise<T[]> => {
     await ready();
@@ -240,6 +242,14 @@ export function postgresNotifyStore(pool: PgPool, options: PostgresStoreOptions 
          WHERE id = ANY($2::text[]) AND read_at IS NULL`,
         [at, ids],
       )),
+    getReadPosition: (owner, reader) =>
+      first<ReadPosition>(`SELECT data FROM ${t('notify_read_positions')} WHERE owner = $1 AND reader = $2`, [owner, reader]),
+    setReadPosition: async (owner, reader, position) =>
+      void (await run(
+        `INSERT INTO ${t('notify_read_positions')} (owner, reader, updated_at, data) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (owner, reader) DO UPDATE SET updated_at = EXCLUDED.updated_at, data = EXCLUDED.data`,
+        [owner, reader, position.updatedAt, json(position)],
+      )),
     dueDeliveries: (now, limit) =>
       rows<NotifyDelivery>(
         `SELECT data FROM ${t('notify_deliveries')} WHERE state = 'queued' AND due_at <= $1 ORDER BY due_at, seq LIMIT $2`,
@@ -266,7 +276,7 @@ export function postgresNotifyStore(pool: PgPool, options: PostgresStoreOptions 
       )) === 1,
     removeOwner: (owner) =>
       tx(async (db) => {
-        for (const table of ['notify_targets', 'notify_grok_pending', 'notify_events', 'notify_deliveries'])
+        for (const table of ['notify_targets', 'notify_grok_pending', 'notify_events', 'notify_deliveries', 'notify_read_positions'])
           await db.query(`DELETE FROM ${t(table)} WHERE owner = $1`, [owner]);
       }),
     purge: (before, now) =>
@@ -282,6 +292,7 @@ export function postgresNotifyStore(pool: PgPool, options: PostgresStoreOptions 
           [before],
         );
         await db.query(`DELETE FROM ${t('notify_targets')} WHERE kind = 'subscription' AND expires_at <= $1`, [now]);
+        await db.query(`DELETE FROM ${t('notify_read_positions')} WHERE updated_at < $1`, [before]);
         return removed.rowCount ?? 0;
       }),
   };

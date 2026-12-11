@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { GrokPending, NotifyDelivery, NotifyEvent, NotifyStore, NotifyTarget } from './store.ts';
+import type { GrokPending, NotifyDelivery, NotifyEvent, NotifyStore, NotifyTarget, ReadPosition } from './store.ts';
 
 /**
  * Notification store on `node:sqlite`. Creates its tables (prefixed `notify_`) if missing.
@@ -39,6 +39,13 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
     );
     CREATE INDEX IF NOT EXISTS notify_deliveries_due ON notify_deliveries(state, due_at);
     CREATE INDEX IF NOT EXISTS notify_deliveries_owner ON notify_deliveries(owner, state);
+    CREATE TABLE IF NOT EXISTS notify_read_positions (
+      owner TEXT NOT NULL,
+      reader TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      data TEXT NOT NULL,
+      PRIMARY KEY (owner, reader)
+    );
   `);
   // 0.3–0.5 tables have no dedupe column yet.
   const columns = db.prepare('PRAGMA table_info(notify_events)').all() as { name: string }[];
@@ -80,6 +87,7 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
       db.prepare('DELETE FROM notify_grok_pending WHERE owner = ?'),
       db.prepare('DELETE FROM notify_events WHERE owner = ?'),
       db.prepare('DELETE FROM notify_deliveries WHERE owner = ?'),
+      db.prepare('DELETE FROM notify_read_positions WHERE owner = ?'),
     ],
     purgeDeliveries: db.prepare(
       `DELETE FROM notify_deliveries WHERE event_id IN (SELECT id FROM notify_events WHERE created_at < ?)
@@ -89,6 +97,10 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
       "DELETE FROM notify_events WHERE created_at < ? AND id NOT IN (SELECT event_id FROM notify_deliveries WHERE state = 'queued')",
     ),
     purgeSubs: db.prepare("DELETE FROM notify_targets WHERE kind = 'subscription' AND expires_at <= ?"),
+    position: db.prepare('SELECT data FROM notify_read_positions WHERE owner = ? AND reader = ?'),
+    setPosition: db.prepare(`INSERT INTO notify_read_positions (owner, reader, updated_at, data) VALUES (?, ?, ?, ?)
+      ON CONFLICT(owner, reader) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data`),
+    purgePositions: db.prepare('DELETE FROM notify_read_positions WHERE updated_at < ?'),
   };
   // A savepoint, not BEGIN, so this also works inside the service's own transaction.
   const tx = <T>(work: () => T): T => {
@@ -145,6 +157,10 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
       tx(() => {
         for (const id of ids) q.markRead.run(at, at, id);
       }),
+    getReadPosition: (owner, reader) => maybe<ReadPosition>(q.position.get(owner, reader)),
+    setReadPosition(owner, reader, position) {
+      q.setPosition.run(owner, reader, position.updatedAt, JSON.stringify(position));
+    },
     dueDeliveries: (now, limit) => q.due.all(now, limit).map((row) => parse<NotifyDelivery>(row)),
     updateDelivery(id, change) {
       const current = maybe<NotifyDelivery>(q.delivery.get(id));
@@ -172,6 +188,7 @@ export function sqliteNotifyStore(db: DatabaseSync): NotifyStore {
         q.purgeDeliveries.run(before);
         const removed = Number(q.purgeEvents.run(before).changes);
         q.purgeSubs.run(now);
+        q.purgePositions.run(before);
         return removed;
       }),
   };

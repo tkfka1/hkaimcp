@@ -247,6 +247,44 @@ for (const [name, makeStore] of notifyStores) {
       assert.equal((await notifier.status('alice')).targets.length, 0);
     });
 
+    it('unread per reader: each connection gets every event once, markRead=false still moves its place, types and filter', async () => {
+      await notifier.unread('carol');
+      await notifier.emit('carol', 'item.created', { n: 1 });
+      await notifier.emit('carol', 'item.deleted', { n: 2 });
+      await notifier.emit('carol', 'item.created', { n: 3 });
+      const a = (await notifier.unread('carol', { reader: 'grant:a', markRead: false })).events.map((e) => e.n);
+      assert.deepEqual(a, [1, 2, 3]);
+      assert.equal((await notifier.unread('carol', { reader: 'grant:a', markRead: false })).events.length, 0, 'not again for a');
+      assert.deepEqual(
+        (await notifier.unread('carol', { reader: 'grant:b', types: ['item.deleted'] })).events.map((e) => e.n),
+        [2],
+        'b still gets them; a reading did not hide them',
+      );
+      assert.equal((await notifier.unread('carol', { reader: 'grant:b' })).events.length, 0, 'left-out types count as passed');
+      assert.deepEqual(
+        (await notifier.unread('carol', { markRead: false })).events.map((e) => e.n),
+        [1, 3],
+        'owner-wide: a peeked, b marked 2 read',
+      );
+      await notifier.emit('carol', 'item.created', { n: 4 });
+      await notifier.emit('carol', 'item.created', { n: 5 });
+      await notifier.emit('carol', 'item.created', { n: 6 });
+      const page = await notifier.unread('carol', { reader: 'grant:a', limit: 2, filter: (e) => e.payload.n !== 5 });
+      assert.deepEqual([page.events.map((e) => e.n), page.more], [[4, 6], false]);
+      assert.equal((await notifier.unread('carol', { reader: 'grant:a' })).events.length, 0);
+      await notifier.emit('carol', 'item.created', { n: 7 });
+      await notifier.emit('carol', 'item.created', { n: 8 });
+      await notifier.emit('carol', 'item.created', { n: 9 });
+      const first = await notifier.unread('carol', { reader: 'grant:a', limit: 2 });
+      assert.deepEqual([first.events.map((e) => e.n), first.more], [[7, 8], true]);
+      assert.deepEqual(
+        (await notifier.unread('carol', { reader: 'grant:a', limit: 2 })).events.map((e) => e.n),
+        [9],
+      );
+      const late = await notifier.unread('carol', { reader: 'grant:new', since: new Date(Date.now() + 60_000).toISOString() });
+      assert.equal(late.events.length, 0, 'a new reader starts at since');
+    });
+
     it('pauses targets, keeps tests in the history, and adds webhooks for any provider', async () => {
       const paseo = await notifier.addWebhook('alice', {
         provider: 'paseo',

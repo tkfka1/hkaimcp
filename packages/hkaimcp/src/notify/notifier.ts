@@ -627,17 +627,71 @@ export function createNotifier(options: NotifierOptions) {
       );
     },
 
-    /** For polling clients (Meta Muse scheduled tasks): the owner's unread events, oldest first. */
-    async unread(owner: string, input: { limit?: number | undefined; markRead?: boolean | undefined } = {}) {
+    /**
+     * For polling clients (Meta Muse scheduled tasks): the owner's unread events, oldest first.
+     *
+     * With a `reader` (the MCP connection, e.g. `grant:<id>`) each reader keeps its own place: it gets every event
+     * once, and another app reading does not hide events from it. The place moves on every call, whatever `markRead`
+     * says (Meta Muse calls with `markRead: false`); `markRead` only sets the owner-wide read mark. A reader's first call
+     * starts at `since` (default one day back). Without a reader, or with a store that has no read positions, it is the
+     * owner-wide unread list and `markRead: false` only peeks.
+     *
+     * `types` and `filter` choose which events to return; events left out still count as passed for that reader.
+     */
+    async unread(
+      owner: string,
+      input: {
+        limit?: number | undefined;
+        markRead?: boolean | undefined;
+        reader?: string | null | undefined;
+        types?: string[] | undefined;
+        filter?: ((event: NotifyEvent) => boolean) | undefined;
+        since?: string | undefined;
+      } = {},
+    ) {
       const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
-      const rows = await store.unread(owner, limit);
-      if (input.markRead ?? true)
-        await store.markRead(
-          rows.map((row) => row.id),
-          iso(),
-        );
-      const events: Array<Record<string, unknown> & { text: string }> = rows.map((row) => ({ ...row.payload, text: row.text }));
-      return { events, more: rows.length === limit };
+      const want = (event: NotifyEvent) =>
+        event.type !== 'test' && (!input.types?.length || input.types.includes(event.type)) && (input.filter?.(event) ?? true);
+      const view = (rows: NotifyEvent[]): Array<Record<string, unknown> & { text: string }> =>
+        rows.map((row) => ({ ...row.payload, text: row.text }));
+      const markRead = async (rows: NotifyEvent[]) => {
+        if ((input.markRead ?? true) && rows.length)
+          await store.markRead(
+            rows.map((row) => row.id),
+            iso(),
+          );
+      };
+      if (!input.reader || !store.getReadPosition || !store.setReadPosition) {
+        const filtered = Boolean(input.types?.length || input.filter);
+        const rows = (await store.unread(owner, filtered ? 500 : limit)).filter(want).slice(0, limit);
+        await markRead(rows);
+        return { events: view(rows), more: rows.length === limit };
+      }
+      const position = await store.getReadPosition(owner, input.reader);
+      const since = position?.at ?? input.since ?? iso(Date.now() - 86_400_000);
+      const seen = new Set(position?.ids ?? []);
+      // Newest first from the store; reversed it is oldest first, and events of the same time in the order they were added.
+      const fresh = (await store.recentEvents(owner, 1000))
+        .filter((event) => event.createdAt > since || (event.createdAt === since && !seen.has(event.id)))
+        .reverse();
+      const wanted = fresh.filter(want);
+      const rows = wanted.slice(0, limit);
+      const more = wanted.length > limit;
+      await markRead(rows);
+      if (fresh.length) {
+        // Everything shown, and everything left out before it, is passed. With more to come, stop at the last shown.
+        const upto = (more ? rows.at(-1) : fresh.at(-1)) as NotifyEvent;
+        const same = fresh
+          .slice(0, fresh.indexOf(upto) + 1)
+          .filter((event) => event.createdAt === upto.createdAt)
+          .map((event) => event.id);
+        await store.setReadPosition(owner, input.reader, {
+          at: upto.createdAt,
+          ids: upto.createdAt === position?.at ? [...seen, ...same] : same,
+          updatedAt: iso(),
+        });
+      }
+      return { events: view(rows), more };
     },
   };
   return notifier;

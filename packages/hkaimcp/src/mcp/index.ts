@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { HkaimcpError } from '../errors.ts';
 import { VERIFICATION_FAILED } from '../events/index.ts';
 import { describeError, MANUAL_PROVIDERS, type Notifier } from '../notify/notifier.ts';
+import type { NotifyEvent } from '../notify/store.ts';
 
 export interface NotificationToolContext {
   /** Whose notifications these are (bot, profile, user…). */
@@ -23,6 +24,11 @@ export interface NotificationToolContext {
    * time to show the owner that polling works (see `pollRequest`). Errors are ignored.
    */
   onPoll?: () => unknown;
+  /**
+   * Which events list_unread_activity gives this connection, on top of the `types` it asks for (e.g. leave out the
+   * event that says this app connected). Events left out still count as read for this connection.
+   */
+  unreadFilter?: (event: NotifyEvent) => boolean;
 }
 
 /** Add to your server instructions so agents know the setup order. */
@@ -65,22 +71,24 @@ export function registerNotificationTools(server: McpServer, notifier: Notifier,
     server.registerTool(
       'list_unread_activity',
       {
-        description: 'Events not read yet, oldest first. Marks them read unless markRead is false. For scheduled polling (Meta Muse).',
+        description:
+          'New events for this connection, oldest first. Each connection keeps its own place: every event comes once, and another app reading does not hide it from you. types limits the result to some event names (see get_notification_webhook). markRead=false leaves them unread for the owner elsewhere; this connection still gets each one once. For scheduled polling (Meta Muse).',
         inputSchema: {
           limit: z.number().int().min(1).max(100).optional(),
           markRead: z.boolean().optional(),
+          types: z.array(z.string().max(100)).max(50).optional().describe('Only these event names.'),
           content: z.boolean().optional().describe('Accepted for compatibility; events always include their content.'),
         },
         annotations: readOnly,
       },
-      ({ limit, markRead }) =>
+      ({ limit, markRead, types }) =>
         run('list_unread_activity', async () => {
           try {
             await context.onPoll?.();
           } catch (error) {
             console.error('hkaimcp: onPoll failed', error);
           }
-          return notifier.unread(owner, { limit, markRead });
+          return notifier.unread(owner, { limit, markRead, types, reader: subscriber, filter: context.unreadFilter });
         }),
     );
     server.registerTool(

@@ -100,7 +100,7 @@ describe('template: OAuth + MCP end to end', () => {
 
   it('read+write approval can add notes, and the grant shows up for the owner', async () => {
     const { client } = await connect(['read', 'write']);
-    assert.equal((await client.listTools()).tools.length, 11);
+    assert.equal((await client.listTools()).tools.length, 12);
     const added = await client.callTool({ name: 'add_note', arguments: { title: '첫 메모', body: '본문' } });
     assert.equal(added.isError, undefined);
     const listed = JSON.parse(text(await client.callTool({ name: 'list_notes', arguments: {} })));
@@ -185,7 +185,7 @@ describe('template: OAuth + MCP end to end', () => {
     await client.connect(
       new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }),
     );
-    assert.equal((await client.listTools()).tools.length, 11);
+    assert.equal((await client.listTools()).tools.length, 12);
     await client.close();
   });
 

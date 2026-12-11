@@ -27,8 +27,8 @@ OAuth는 공식 MCP SDK 클라이언트로 처음부터 끝까지 테스트합�
 돌고 있는 MCP 서비스가 클라이언트가 기대하는 대로 답하는지 봅니다. 어떤 언어로 만든 서비스든 됩니다.
 
 ```sh
-npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.0/hkaimcp-0.10.0.tgz hkaimcp check https://내-서비스/mcp
-HKAIMCP_TOKEN=<연결 키> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.0/hkaimcp-0.10.0.tgz hkaimcp check http://localhost:8787/mcp --register
+npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.1/hkaimcp-0.10.1.tgz hkaimcp check https://내-서비스/mcp
+HKAIMCP_TOKEN=<연결 키> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.1/hkaimcp-0.10.1.tgz hkaimcp check http://localhost:8787/mcp --register
 ```
 
 토큰을 주면 도구 목록까지, `--register`면 클라이언트 등록과 PKCE까지 봅니다. 자세한 항목은 [라이브러리 README](packages/hkaimcp/README.md#서비스-점검-hkaimcp-check)에 있습니다.
@@ -48,17 +48,17 @@ tkfka1/hkaimcp 템플릿으로 <무엇을 하는> MCP 서비스를 만들어 줘
 - 예시 기능인 메모(src/notes.ts, src/mcp.ts의 메모 도구, 화면의 메모 탭)를 <기능 설명>으로 바꿔.
 - OAuth, 연결 키, 알림(Grok Bot·Paseo·Discord·OpenAI dots·Meta Muse)은 그대로 두고, 새 기능에서 생기는 일은 notifier.emit으로 알려.
 - 테스트도 새 기능에 맞게 고치고, 끝나면 `npm run check`가 통과해야 해.
-- 마지막으로 서버를 띄우고 화면에서 만든 연결 키로 `HKAIMCP_TOKEN=<키> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.0/hkaimcp-0.10.0.tgz hkaimcp check http://localhost:8787/mcp --register`를 돌려 must 실패가 없어야 해.
+- 마지막으로 서버를 띄우고 화면에서 만든 연결 키로 `HKAIMCP_TOKEN=<키> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.1/hkaimcp-0.10.1.tgz hkaimcp check http://localhost:8787/mcp --register`를 돌려 must 실패가 없어야 해.
 ```
 
 **기존 서비스에 붙이기**
 
 ```text
 이 서비스의 MCP 연결 부분을 hkaimcp로 바꿔 줘. 먼저 https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt 를 읽어.
-- hkaimcp는 npm에 없어. `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.10.0/hkaimcp-0.10.0.tgz`로 설치해.
+- hkaimcp는 npm에 없어. `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.10.1/hkaimcp-0.10.1.tgz`로 설치해.
 - 직접 만든 OAuth, 웹훅 서명·전송, 내부 주소 차단 코드가 있으면 hkaimcp의 oauth, webhooks, providers, events로 바꿔. 없는 기능을 새로 넣지는 마.
 - MCP 주소, 권한 이름, 토큰 형식, 알림 본문처럼 이미 연결된 에이전트가 기대하는 것은 바꾸지 마.
-- 바꾸기 전과 후에 테스트를 돌려서 결과를 보여 줘. 서버를 띄우고 `npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.0/hkaimcp-0.10.0.tgz hkaimcp check <MCP 주소>`도 전후로 돌려서 must 실패가 없어야 해.
+- 바꾸기 전과 후에 테스트를 돌려서 결과를 보여 줘. 서버를 띄우고 `npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.1/hkaimcp-0.10.1.tgz hkaimcp check <MCP 주소>`도 전후로 돌려서 must 실패가 없어야 해.
 ```
 
 **알림 받을 곳 추가**

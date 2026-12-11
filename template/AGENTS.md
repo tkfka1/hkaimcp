@@ -24,5 +24,5 @@ This service follows the hkyo stack ([docs/stack.md](https://github.com/tkfka1/h
 - Store secrets only as hashes unless they must be read back to sign (webhook secrets).
 - State-changing web routes require a same-origin request (see `/api` in `src/app.ts`).
 - Web text is Korean, short, and plain. Put all dynamic text in the DOM with `textContent`.
-- Run `npm run check` before finishing, then `npm start` and run `HKAIMCP_TOKEN=<key from the web screen> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.0/hkaimcp-0.10.0.tgz hkaimcp check http://localhost:8787/mcp --register`; no `must` check may fail.
+- Run `npm run check` before finishing, then `npm start` and run `HKAIMCP_TOKEN=<key from the web screen> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.1/hkaimcp-0.10.1.tgz hkaimcp check http://localhost:8787/mcp --register`; no `must` check may fail.
 - Add a test in `test/` for new behaviour; tests use the real server and the official MCP client.

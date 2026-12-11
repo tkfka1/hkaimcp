@@ -6,7 +6,7 @@ import { generateWebhookSecret } from '../signing/standard-webhooks.ts';
 import { type AddressPolicy, parseCallbackUrl } from '../webhooks/address.ts';
 import { type PostOptions, postWebhook, resolveDestination } from '../webhooks/post.ts';
 import { defaultRetryPolicy, deliveryOutcome, type RetryPolicy, retryDelay } from '../webhooks/retry.ts';
-import type { NotifyDelivery, NotifyEvent, NotifyStore, NotifyTarget } from './store.ts';
+import type { NotifyDelivery, NotifyEvent, NotifyStore, NotifyTarget, ReaderSettings } from './store.ts';
 
 const STANDARD = 'mcp-events';
 
@@ -627,6 +627,38 @@ export function createNotifier(options: NotifierOptions) {
       );
     },
 
+    /** What a polling reader (an MCP connection) chose to receive, or the default (everything). */
+    async getReader(owner: string, reader: string): Promise<ReaderSettings> {
+      return (await store.getReader?.(owner, reader)) ?? { owner, reader, events: null, meta: null, updatedAt: '' };
+    },
+
+    /**
+     * Choose what list_unread_activity gives this reader: `events` (names, null or empty for all) and the service's
+     * own `meta` (e.g. auto-trading profiles). Fields left out keep their value.
+     */
+    async configureReader(
+      owner: string,
+      reader: string,
+      input: { events?: string[] | null | undefined; meta?: Record<string, unknown> | null | undefined },
+    ): Promise<ReaderSettings> {
+      if (!store.getReader || !store.saveReader) throw new NotifyError('This store cannot keep reader settings');
+      const current = (await store.getReader(owner, reader)) ?? { owner, reader, events: null, meta: null, updatedAt: '' };
+      const next: ReaderSettings = {
+        owner,
+        reader,
+        events: input.events !== undefined ? checkEvents(input.events) : current.events,
+        meta: input.meta !== undefined ? input.meta : current.meta,
+        updatedAt: iso(),
+      };
+      await store.saveReader(next);
+      return next;
+    },
+
+    /** Forget a reader's choices and place (e.g. when its connection is revoked). */
+    async removeReader(owner: string, reader: string): Promise<void> {
+      await store.removeReader?.(owner, reader);
+    },
+
     /**
      * For polling clients (Meta Muse scheduled tasks): the owner's unread events, oldest first.
      *
@@ -668,6 +700,8 @@ export function createNotifier(options: NotifierOptions) {
         return { events: view(rows), more: rows.length === limit };
       }
       const position = await store.getReadPosition(owner, input.reader);
+      // What this reader chose to receive (configureReader), on top of the types asked for in this call.
+      const saved = (await store.getReader?.(owner, input.reader))?.events ?? null;
       // Compare times, not strings: services write createdAt as `…Z` or `…+00:00`, with or without milliseconds.
       const time = (value: string) => Date.parse(value) || 0;
       const since = time(position?.at ?? input.since ?? iso(Date.now() - 86_400_000));
@@ -677,7 +711,7 @@ export function createNotifier(options: NotifierOptions) {
         .filter((event) => event.type !== 'test')
         .filter((event) => time(event.createdAt) > since || (time(event.createdAt) === since && !seen.has(event.id)))
         .reverse();
-      const wanted = fresh.filter(want);
+      const wanted = fresh.filter((event) => (!saved || saved.includes(event.type)) && want(event));
       const rows = wanted.slice(0, limit);
       const more = wanted.length > limit;
       await markRead(rows);

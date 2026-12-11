@@ -307,6 +307,34 @@ for (const [name, makeStore] of notifyStores) {
       assert.equal(late.events.length, 0, 'a new reader starts at since');
     });
 
+    it('reader settings: saved events apply to every call, meta is kept, removeReader forgets', async () => {
+      await notifier.unread('erin', { reader: 'grant:m' });
+      assert.deepEqual(await notifier.getReader('erin', 'grant:m'), {
+        owner: 'erin',
+        reader: 'grant:m',
+        events: null,
+        meta: null,
+        updatedAt: '',
+      });
+      await notifier.configureReader('erin', 'grant:m', { events: ['item.deleted'], meta: { profiles: ['a'] } });
+      await assert.rejects(notifier.configureReader('erin', 'grant:m', { events: ['nope'] }), /Unknown event/);
+      await notifier.emit('erin', 'item.created', { n: 1 });
+      await notifier.emit('erin', 'item.deleted', { n: 2 });
+      assert.deepEqual(
+        (await notifier.unread('erin', { reader: 'grant:m' })).events.map((e) => e.n),
+        [2],
+      );
+      assert.deepEqual(
+        (await notifier.unread('erin', { reader: 'grant:other' })).events.map((e) => e.n),
+        [1, 2],
+        'other readers get all',
+      );
+      const kept = await notifier.configureReader('erin', 'grant:m', { events: null });
+      assert.deepEqual([kept.events, kept.meta], [null, { profiles: ['a'] }]);
+      await notifier.removeReader('erin', 'grant:m');
+      assert.equal((await notifier.getReader('erin', 'grant:m')).meta, null);
+    });
+
     it('pauses targets, keeps tests in the history, and adds webhooks for any provider', async () => {
       const paseo = await notifier.addWebhook('alice', {
         provider: 'paseo',
@@ -460,8 +488,8 @@ describe('sqliteNotifyStore inside an outer transaction', () => {
 });
 
 describe('registerNotificationTools', () => {
-  async function connect(context: Parameters<typeof registerNotificationTools>[2]) {
-    const notifier = createNotifier({ store: memoryNotifyStore(), events: EVENTS, serviceName: 'T', policy: 'local' });
+  async function connect(context: Parameters<typeof registerNotificationTools>[2], shared?: Notifier) {
+    const notifier = shared ?? createNotifier({ store: memoryNotifyStore(), events: EVENTS, serviceName: 'T', policy: 'local' });
     const server = new McpServer({ name: 't', version: '1' });
     registerNotificationTools(server, notifier, context);
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -481,6 +509,7 @@ describe('registerNotificationTools', () => {
       'remove_notification_webhook',
       'retry_notification_webhook_delivery',
       'set_notification_webhook',
+      'set_unread_activity_events',
       'test_notification_webhook',
     ]);
     const readOnly = await connect({ owner: 'alice', subscriber: 'key:1', write: false });
@@ -509,6 +538,24 @@ describe('registerNotificationTools', () => {
     const result = await failing.client.callTool({ name: 'list_unread_activity', arguments: {} });
     assert.equal(result.isError, undefined);
     assert.equal(JSON.parse((result.content as { text: string }[])[0]?.text ?? '').events[0].n, 2);
+  });
+
+  it('set_unread_activity_events: this connection chooses what it polls, other connections are unchanged', async () => {
+    const m = await connect({ owner: 'gina', subscriber: 'grant:muse' });
+    const other = await connect({ owner: 'gina', subscriber: 'grant:grok' }, m.notifier);
+    for (const c of [m, other]) await c.client.callTool({ name: 'list_unread_activity', arguments: {} });
+    const set = await m.client.callTool({ name: 'set_unread_activity_events', arguments: { events: ['item.deleted'] } });
+    assert.deepEqual(JSON.parse((set.content as { text: string }[])[0]?.text ?? '').events, ['item.deleted']);
+    await m.notifier.emit('gina', 'item.created', { n: 1 });
+    await m.notifier.emit('gina', 'item.deleted', { n: 2 });
+    const read = async (c: typeof m) =>
+      JSON.parse(
+        ((await c.client.callTool({ name: 'list_unread_activity', arguments: {} })).content as { text: string }[])[0]?.text ?? '',
+      ).events.map((e: { n: number }) => e.n);
+    assert.deepEqual(await read(m), [2]);
+    assert.deepEqual(await read(other), [1, 2]);
+    const bad = await m.client.callTool({ name: 'set_unread_activity_events', arguments: { events: ['nope'] } });
+    assert.equal(bad.isError, true);
   });
 
   it('pollRequest: what the owner tells Meta Muse, with the right particle', () => {

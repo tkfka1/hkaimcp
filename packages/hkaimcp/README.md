@@ -200,6 +200,9 @@ Muse는 MCP `instructions`를 읽지 않고 도구 결과를 지시로 받지 �
   그래도 자리는 옮깁니다(`markRead`는 주인 전체의 읽음 표시만 정합니다). 처음 부르는 연결은 하루 전부터 받습니다.
 - `types`로 받을 이벤트 이름을 고르고, 서비스는 `unreadFilter`로 더 거릅니다(예: 그 앱이 연결됐다는 알림 빼기).
   코드에서는 `notifier.unread(owner, { reader, types, filter, since })`.
+- 받을 이벤트는 연결마다 **저장**할 수 있습니다(0.11): `configureReader(owner, reader, { events, meta })` 또는 앱이 부르는
+  `set_unread_activity_events`. 매번 인자로 넘기지 않아도 되고, 서비스는 `meta`에 자기 조건(예: 자동매매 프로필)을 둡니다.
+  연결을 끊으면 `removeReader`로 지우세요.
 - 안 읽은 알림은 읽을 때까지 남아 있어, 확인 사이에 생긴 알림도 놓치지 않습니다.
 
 ### 서비스 점검 (`hkaimcp check`)

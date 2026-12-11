@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0
+
+What each polling app receives is saved per connection (the same idea as `events` on webhook targets).
+
+- `notifier.configureReader(owner, reader, { events, meta })`, `getReader`, `removeReader`: a reader's event names
+  (null for all) and the service's own data (e.g. which auto-trading profiles). `unread({ reader })` applies the saved
+  events on every call, together with the `types` of that call. Settings are not purged; `removeReader` also drops the place.
+- MCP tool `set_unread_activity_events` (write): the connection chooses its own events.
+- Stores: optional `getReader` / `saveReader` / `removeReader` (`ReaderSettings`); memory, SQLite (`notify_readers`) and
+  PostgreSQL have them. Store contract test added.
+
 ## 0.10.1
 
 - Per-connection unread compares times, not strings: a service that writes `createdAt` as `…+00:00` without

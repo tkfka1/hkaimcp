@@ -70,6 +70,20 @@ export interface ReadPosition {
   updatedAt: string;
 }
 
+/**
+ * What one polling reader (an MCP connection such as Meta Muse) wants from list_unread_activity. Kept until removed
+ * (not purged), so a connection that pauses its schedule keeps its choice.
+ */
+export interface ReaderSettings {
+  owner: string;
+  reader: string;
+  /** Event names this reader gets, or null for all. */
+  events: string[] | null;
+  /** The service's own data (e.g. which auto-trading profiles). */
+  meta: Record<string, unknown> | null;
+  updatedAt: string;
+}
+
 /** A new Grok routine or key, waiting for its first successful test. */
 export interface GrokPending {
   owner: string;
@@ -113,6 +127,10 @@ export interface NotifyStore {
    */
   getReadPosition?(owner: string, reader: string): MaybePromise<ReadPosition | undefined>;
   setReadPosition?(owner: string, reader: string, position: ReadPosition): MaybePromise<void>;
+  /** Per-reader choices (optional; the built-in stores have them). `removeReader` drops the settings and the place. */
+  getReader?(owner: string, reader: string): MaybePromise<ReaderSettings | undefined>;
+  saveReader?(settings: ReaderSettings): MaybePromise<void>;
+  removeReader?(owner: string, reader: string): MaybePromise<void>;
 
   dueDeliveries(now: number, limit: number): MaybePromise<NotifyDelivery[]>;
   updateDelivery(id: string, change: Pick<NotifyDelivery, 'attempts' | 'state' | 'dueAt' | 'lastStatus' | 'updatedAt'>): MaybePromise<void>;
@@ -135,6 +153,7 @@ export function memoryNotifyStore(): NotifyStore {
   const targets = new Map<string, NotifyTarget>();
   const pending = new Map<string, GrokPending>();
   const positions = new Map<string, ReadPosition>();
+  const readers = new Map<string, ReaderSettings>();
   const events = new Map<string, NotifyEvent>();
   const deliveries = new Map<string, NotifyDelivery>();
   const copy = <T>(value: T): T => structuredClone(value);
@@ -192,6 +211,17 @@ export function memoryNotifyStore(): NotifyStore {
     setReadPosition(owner, reader, position) {
       positions.set(`${owner}\u0000${reader}`, copy(position));
     },
+    getReader: (owner, reader) => {
+      const r = readers.get(`${owner}\u0000${reader}`);
+      return r ? copy(r) : undefined;
+    },
+    saveReader(settings) {
+      readers.set(`${settings.owner}\u0000${settings.reader}`, copy(settings));
+    },
+    removeReader(owner, reader) {
+      readers.delete(`${owner}\u0000${reader}`);
+      positions.delete(`${owner}\u0000${reader}`);
+    },
     dueDeliveries: (now, limit) =>
       [...deliveries.values()]
         .filter((d) => d.state === 'queued' && d.dueAt <= now)
@@ -226,6 +256,7 @@ export function memoryNotifyStore(): NotifyStore {
       for (const [k, v] of deliveries) if (v.owner === owner) deliveries.delete(k);
       pending.delete(owner);
       for (const k of positions.keys()) if (k.startsWith(`${owner}\u0000`)) positions.delete(k);
+      for (const k of readers.keys()) if (k.startsWith(`${owner}\u0000`)) readers.delete(k);
     },
     purge(before, now) {
       let removed = 0;

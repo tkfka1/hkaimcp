@@ -249,6 +249,30 @@ for (const [name, make] of notifyStores) {
       assert.ok(await store.getReadPosition('bob', 'grant:a'));
     });
 
+    it('readers: save replaces, per owner, removeReader drops settings and place, kept by purge', async () => {
+      const store = make();
+      assert.ok(store.getReader && store.saveReader && store.removeReader, 'built-in stores keep reader settings');
+      const r = (owner: string, reader: string, events: string[] | null) => ({
+        owner,
+        reader,
+        events,
+        meta: { p: 1 },
+        updatedAt: '2026-12-01T00:00:00Z',
+      });
+      await store.saveReader(r('alice', 'grant:a', ['x']));
+      await store.saveReader(r('alice', 'grant:a', ['x', 'y']));
+      await store.saveReader(r('bob', 'grant:a', null));
+      assert.deepEqual(await store.getReader('alice', 'grant:a'), r('alice', 'grant:a', ['x', 'y']));
+      await store.setReadPosition?.('alice', 'grant:a', { at: '2026-12-01T00:00:01Z', ids: [], updatedAt: '2026-12-01T00:00:00Z' });
+      await store.purge('2026-12-02T00:00:00Z', Date.now());
+      assert.ok(await store.getReader('alice', 'grant:a'), 'settings are not purged');
+      await store.removeReader('alice', 'grant:a');
+      assert.equal(await store.getReader('alice', 'grant:a'), undefined);
+      assert.ok(await store.getReader('bob', 'grant:a'));
+      await store.removeOwner('bob');
+      assert.equal(await store.getReader('bob', 'grant:a'), undefined);
+    });
+
     it('deliveries: due in order, update keeps the rest, retry only failed ones of the owner, filters, delete and purge', async () => {
       const store = make();
       await store.saveTarget(target('t1', 'alice'));

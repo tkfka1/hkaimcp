@@ -107,6 +107,17 @@ export function registerNotificationTools(server: McpServer, notifier: Notifier,
 
   if (context.write ?? true) {
     server.registerTool(
+      'set_unread_activity_events',
+      {
+        description:
+          'Choose which events list_unread_activity gives this connection from now on (saved on the service). Empty or null: all events. Event names come from get_notification_webhook.',
+        inputSchema: { events: z.array(z.string().max(100)).max(50).nullable() },
+        annotations: write,
+      },
+      ({ events }) =>
+        run('set_unread_activity_events', async () => ({ events: (await notifier.configureReader(owner, subscriber, { events })).events })),
+    );
+    server.registerTool(
       'prepare_grok_webhook',
       {
         description:

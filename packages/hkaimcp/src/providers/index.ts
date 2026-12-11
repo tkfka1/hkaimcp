@@ -129,6 +129,18 @@ export const muse: PollProvider = {
 };
 
 export const providers = { grok, bearer, paseo, discord, 'mcp-events': mcpEvents, muse } as const;
+
+/**
+ * What the owner tells an app that cannot receive webhooks (Meta Muse) so it checks on a schedule. Muse does not read
+ * MCP instructions and treats tool results as data, so this has to come from the person: show it on the consent page
+ * and next to the connection. Unread events stay until read, so nothing between two checks is lost.
+ */
+export function pollRequest(serviceName: string, { minutes = 30, what = '새 알림' }: { minutes?: number; what?: string } = {}): string {
+  const last = what.charCodeAt(what.length - 1);
+  // 을 after a final consonant, 를 after a vowel; 을(를) when the last letter is not Hangul.
+  const particle = last >= 0xac00 && last <= 0xd7a3 ? ((last - 0xac00) % 28 ? '을' : '를') : '을(를)';
+  return `${minutes}분마다 ${serviceName} 커넥터의 list_unread_activity로 ${what}${particle} 확인하고, 있으면 알려 줘`;
+}
 export type ProviderId = keyof typeof providers;
 
 export function getProvider(id: string): Provider | undefined {

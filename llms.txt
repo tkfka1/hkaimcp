@@ -31,6 +31,8 @@ New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && n
 - `hkaimcp/providers`: `grok`, `paseo`, `bearer`, `discord`, `mcpEvents` (OpenAI dots), `muse` (polling); `provider.request(target, message)` → `{ body, headers }`; `getProvider(id)`, `detectClient(redirectUri)`.
 - `hkaimcp/signing`: `signGrokWebhook`, `verifyGrokWebhook`, `signStandardWebhook`, `verifyStandardWebhook`, `generateWebhookSecret`, `generateGrokSecret`.
 - `hkaimcp/events`: `listEvents`, `parseSubscribeParams`, `subscriptionId`, `verifyCallback`, `refreshBefore`, `VERIFICATION_FAILED` (-32015).
+- `hkaimcp/postgres`: `postgresStore(pool, { schema })`, `postgresNotifyStore(pool, { schema })` with a `pg.Pool`; run `deliverDue` in one process.
+- Meta Muse cannot receive webhooks and ignores MCP instructions: show the owner `pollRequest(serviceName)` (hkaimcp/providers) and record `onPoll` in `registerNotificationTools`.
 - `hkaimcp/check`: `checkService(url, { token, register })`, `formatReport(report)`; also the `hkaimcp check <url>` command (see Rules).
 - Errors: `HkaimcpError` with `code`: invalid_url, insecure_url, blocked_address, unresolvable, invalid_secret, response_too_large, challenge_failed, timeout.
 

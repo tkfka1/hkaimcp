@@ -18,6 +18,11 @@ export interface NotificationToolContext {
   read?: boolean;
   /** Register the tools that change setup. Default true. */
   write?: boolean;
+  /**
+   * Called when this connection calls list_unread_activity: an app without webhooks (Meta Muse) is checking. Keep the
+   * time to show the owner that polling works (see `pollRequest`). Errors are ignored.
+   */
+  onPoll?: () => unknown;
 }
 
 /** Add to your server instructions so agents know the setup order. */
@@ -68,7 +73,15 @@ export function registerNotificationTools(server: McpServer, notifier: Notifier,
         },
         annotations: readOnly,
       },
-      ({ limit, markRead }) => run('list_unread_activity', () => notifier.unread(owner, { limit, markRead })),
+      ({ limit, markRead }) =>
+        run('list_unread_activity', async () => {
+          try {
+            await context.onPoll?.();
+          } catch (error) {
+            console.error('hkaimcp: onPoll failed', error);
+          }
+          return notifier.unread(owner, { limit, markRead });
+        }),
     );
     server.registerTool(
       'list_notification_webhook_failures',

@@ -167,6 +167,36 @@ verifyGrokWebhook(req.headers['x-grokbot-signature'], rawBody, secret);
 verifyStandardWebhook({ headers: req.headers, body: rawBody, secret: 'whsec_...' });
 ```
 
+### PostgreSQL (`hkaimcp/postgres`)
+
+`sqliteStore`·`sqliteNotifyStore` 대신 PostgreSQL에 둡니다. 드라이버는 들어 있지 않고, node-postgres의 `query(text, values)`가 있는
+것이면 됩니다(`pg.Pool` 권장: 트랜잭션에 `connect()`를 씁니다).
+
+```ts
+import pg from 'pg';
+import { postgresNotifyStore, postgresStore } from 'hkaimcp/postgres';
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const oauth = createOAuthServer({ ..., store: postgresStore(pool) });
+const notifier = createNotifier({ ..., store: postgresNotifyStore(pool) });
+```
+
+- 표(`oauth_*`, `notify_*`)는 처음 쓸 때 만듭니다. 여러 프로세스가 함께 시작해도 되게 advisory lock 안에서 만듭니다.
+- `{ schema: 'mcp' }`로 다른 스키마에 둘 수 있습니다.
+- 승인, 코드 사용, refresh 회전, 재시도는 한 문장의 조건부 UPDATE/DELETE라 동시에 와도 하나만 됩니다.
+- 알림 보내기(`deliverDue`, `start`)는 한 프로세스에서만 돌리세요. 보낼 건을 나눠 갖지 않아 두 곳에서 돌리면 두 번 갑니다.
+- 메모리·SQLite·PostgreSQL 저장소가 같은 규칙을 지키는지 `test/store-contract.test.ts`로 확인합니다. 직접 만든 저장소도 같은 시험을 돌릴 수 있습니다.
+
+### Meta Muse (웹훅 없는 앱)
+
+Muse는 MCP `instructions`를 읽지 않고 도구 결과를 지시로 받지 않습니다. 정기 확인은 사람이 Muse에게 부탁해야 생깁니다.
+
+- `pollRequest('내 서비스')` → `30분마다 내 서비스 커넥터의 list_unread_activity로 새 알림을 확인하고, 있으면 알려 줘`.
+  승인 화면과 연결 화면에 보여 주세요(`view.platform === 'muse'`).
+- `registerNotificationTools(server, notifier, { ..., onPoll })`: 그 연결이 `list_unread_activity`를 부를 때마다 불립니다.
+  시각을 남겨 두면 "정기 확인 · 10분 전"처럼 실제로 확인하는지 보여 줄 수 있습니다.
+- 안 읽은 알림은 읽을 때까지 남아 있어, 확인 사이에 생긴 알림도 놓치지 않습니다.
+
 ### 서비스 점검 (`hkaimcp check`)
 
 돌고 있는 MCP 서비스가 Claude, ChatGPT(dots), Grok Bot, Codex 같은 클라이언트가 기대하는 대로 답하는지 봅니다.
@@ -194,6 +224,7 @@ npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.8.0/hkai
 | `hkaimcp/signing`   | Grok 서명, Standard Webhooks 서명·검증, 키 만들기                                      |
 | `hkaimcp/providers` | 공급자 정의, `getProvider`, `detectClient`(OAuth redirect로 Grok Bot 판별)             |
 | `hkaimcp/events`    | MCP events 서버 쪽 도우미                                                              |
+| `hkaimcp/postgres`  | `postgresStore`, `postgresNotifyStore`: PostgreSQL 저장소(드라이버 없음, `pg.Pool` 등을 넘김)                  |
 | `hkaimcp/check`     | `checkService`, `formatReport`: 돌고 있는 MCP 서비스 점검(`hkaimcp check` 명령)           |
 
 오류는 모두 `HkaimcpError`이고 `code`로 구분합니다: `invalid_url`, `insecure_url`, `blocked_address`, `unresolvable`,

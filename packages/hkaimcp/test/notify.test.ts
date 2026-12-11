@@ -10,8 +10,11 @@ import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { registerNotificationTools } from '../src/mcp/index.ts';
 import { createNotifier, memoryNotifyStore, type Notifier, type NotifyStore, sqliteNotifyStore } from '../src/notify/index.ts';
+import { postgresNotifyStore } from '../src/postgres/index.ts';
+import { pollRequest } from '../src/providers/index.ts';
 import { generateWebhookSecret, verifyGrokWebhook, verifyStandardWebhook } from '../src/signing/index.ts';
 import { nodeTransport } from '../src/webhooks/index.ts';
+import { freshSchema, testPool } from './postgres-helper.ts';
 
 interface Hit {
   path: string;
@@ -54,10 +57,13 @@ async function receiver() {
   };
 }
 
-for (const [name, makeStore] of [
+const notifyStores: [string, () => NotifyStore][] = [
   ['memory', memoryNotifyStore],
   ['sqlite', () => sqliteNotifyStore(new DatabaseSync(':memory:'))],
-] as const) {
+];
+const pool = testPool;
+if (pool) notifyStores.push(['postgres', () => postgresNotifyStore(pool, { schema: freshSchema() })]);
+for (const [name, makeStore] of notifyStores) {
   describe(`notifier (${name} store)`, () => {
     let hooks: Awaited<ReturnType<typeof receiver>>;
     let store: NotifyStore;
@@ -423,6 +429,35 @@ describe('registerNotificationTools', () => {
       'list_notification_webhook_failures',
       'list_unread_activity',
     ]);
+  });
+
+  it('tells the service when an app polls (Meta Muse), and a failing hook does not break the tool', async () => {
+    const polls: number[] = [];
+    const { client, notifier } = await connect({ owner: 'alice', subscriber: 'grant:1', onPoll: () => polls.push(Date.now()) });
+    await notifier.emit('alice', 'item.created', { n: 1 });
+    await client.callTool({ name: 'list_unread_activity', arguments: {} });
+    await client.callTool({ name: 'get_notification_webhook', arguments: {} });
+    assert.equal(polls.length, 1, 'only list_unread_activity counts');
+    const failing = await connect({
+      owner: 'alice',
+      subscriber: 'grant:2',
+      onPoll: () => {
+        throw new Error('db down');
+      },
+    });
+    await failing.notifier.emit('alice', 'item.created', { n: 2 });
+    const result = await failing.client.callTool({ name: 'list_unread_activity', arguments: {} });
+    assert.equal(result.isError, undefined);
+    assert.equal(JSON.parse((result.content as { text: string }[])[0]?.text ?? '').events[0].n, 2);
+  });
+
+  it('pollRequest: what the owner tells Meta Muse, with the right particle', () => {
+    assert.equal(pollRequest('등용문'), '30분마다 등용문 커넥터의 list_unread_activity로 새 알림을 확인하고, 있으면 알려 줘');
+    assert.equal(
+      pollRequest('메모장', { minutes: 60, what: '새 메모' }),
+      '60분마다 메모장 커넥터의 list_unread_activity로 새 메모를 확인하고, 있으면 알려 줘',
+    );
+    assert.match(pollRequest('X', { what: 'DM' }), /DM을\(를\) 확인/);
   });
 
   it('acts for the given owner and maps errors', async () => {

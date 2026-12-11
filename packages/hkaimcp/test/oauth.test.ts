@@ -14,6 +14,8 @@ import {
   pkceChallenge,
   sqliteStore,
 } from '../src/oauth/index.ts';
+import { postgresStore } from '../src/postgres/index.ts';
+import { freshSchema, testPool } from './postgres-helper.ts';
 
 const callback = 'http://127.0.0.1:47123/callback';
 
@@ -115,10 +117,13 @@ async function startFlow(ctx: { base: string }, agent: Agent, scope?: string) {
   return consent.searchParams.get('request') ?? '';
 }
 
-for (const [name, makeStore] of [
+const stores: [string, () => OAuthStore][] = [
   ['memory store', memoryStore],
   ['sqlite store', () => sqliteStore(new DatabaseSync(':memory:'))],
-] as const) {
+];
+const pool = testPool;
+if (pool) stores.push(['postgres store', () => postgresStore(pool, { schema: freshSchema() })]);
+for (const [name, makeStore] of stores) {
   describe(`OAuth with the MCP SDK client (${name})`, () => {
     const ctx = harness(makeStore);
 

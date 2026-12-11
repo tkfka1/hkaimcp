@@ -7,8 +7,19 @@ permissions:
   contents: read
 jobs:
   check:
-    name: Lint, build, typecheck, test (Node 24)
+    name: Lint, build, typecheck, test (Node 24, PostgreSQL 17)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: hkaimcp-ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      # The OAuth, notification and store contract tests also run on PostgreSQL when this is set.
+      HKAIMCP_TEST_POSTGRES: postgres://postgres:hkaimcp-ci@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0
+
+- `hkaimcp/postgres`: `postgresStore(pool)` and `postgresNotifyStore(pool)` for PostgreSQL. No driver bundled; any
+  node-postgres style `query()` works (`pg.Pool` for transactions). Tables are created under an advisory lock;
+  `{ schema }` puts them in another schema. Approval, code use, refresh rotation and retries are single conditional
+  statements. Run `deliverDue` in one process.
+- Store contract tests (`test/store-contract.test.ts`) for every OAuthStore and NotifyStore: memory, SQLite, PostgreSQL.
+  CI runs them on PostgreSQL 17.
+- Meta Muse: `registerNotificationTools(..., { onPoll })` is called when the connection calls `list_unread_activity`;
+  `pollRequest(serviceName, { minutes, what })` is the sentence the owner sends Muse (Muse does not read MCP
+  instructions).
+- `hkaimcp/oauth` exports the client ID metadata document helpers and types.
+
 ## 0.8.0
 
 - OAuth Client ID Metadata Documents (MCP 2025-11-25), opt-in with `clientIdMetadataDocuments: true`: a client whose

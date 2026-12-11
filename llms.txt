@@ -3,7 +3,7 @@
 > Library and service template for MCP servers that AI agents connect to: Grok Bot, OpenAI dots (ChatGPT), Meta Muse, Paseo Hub, Codex CLI, Claude Code. Provides an OAuth 2.1 authorization server for MCP (Web-standard Request/Response), signed webhook delivery with an SSRF guard, Grok Bot and Standard Webhooks signing, and the MCP events extension. TypeScript, Node 24, no runtime dependencies.
 
 Install: hkaimcp is NOT on the npm registry; `npm install hkaimcp` fails with 404. Install the GitHub Release tarball:
-`npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.8.0/hkaimcp-0.8.0.tgz` (newer versions: https://github.com/tkfka1/hkaimcp/releases).
+`npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.9.0/hkaimcp-0.9.0.tgz` (newer versions: https://github.com/tkfka1/hkaimcp/releases).
 
 New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && npm install`. The template is Hono + `@modelcontextprotocol/sdk` + hkaimcp + hkaiservice UI + node:sqlite, and runs TypeScript directly (no build). Replace the example "notes" feature; keep OAuth, API keys and notifications.
 
@@ -44,4 +44,4 @@ New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && n
 - Check webhook URLs when they are saved (`parseCallbackUrl` + `resolveDestination`), not only when sending, so a bad URL fails right away.
 - Testing: `postWebhook` always refuses loopback, so a test receiver on 127.0.0.1 needs options: `lookup` returning a public (or, with `policy: 'local'`, private) address, and `transport` that calls `nodeTransport` with `destination: { address: '127.0.0.1', family: 4 }`. See template/test/helpers.ts.
 - Run `npm run check` (lint, typecheck, tests) before finishing.
-- Then start the server and run `npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.8.0/hkaimcp-0.8.0.tgz hkaimcp check <MCP URL>` (with `HKAIMCP_TOKEN=<key>` for the tool checks, `--register` to check client registration and PKCE). No `must` check may fail.
+- Then start the server and run `npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.9.0/hkaimcp-0.9.0.tgz hkaimcp check <MCP URL>` (with `HKAIMCP_TOKEN=<key>` for the tool checks, `--register` to check client registration and PKCE). No `must` check may fail.

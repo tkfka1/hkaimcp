@@ -1,4 +1,4 @@
-import type { PendingView } from 'hkaimcp';
+import { type PendingView, pollRequest } from 'hkaimcp';
 
 /** Server-rendered pages: sign-in and the OAuth consent screen. Styled with hkaiservice. */
 
@@ -63,6 +63,7 @@ export function consentPage(serviceName: string, request: PendingView): string {
     `<div class="hk-panel__header"><h1 class="hk-panel__title">${escapeHtml(who ?? '')}의 연결 요청</h1></div>
 <p class="hk-panel__desc">승인하면 이 앱이 ${escapeHtml(serviceName)}에 MCP로 접속합니다. 돌아갈 곳: <strong>${escapeHtml(request.redirectLabel)}</strong></p>
 ${request.clientIdHost ? `<p class="hk-panel__desc">앱 정보를 올린 곳: <strong>${escapeHtml(request.clientIdHost)}</strong></p>` : ''}
+${request.platform === 'muse' ? `<p class="hk-panel__desc">Meta Muse는 알림을 받지 못합니다. 허용한 뒤 Muse에게 이렇게 말하세요: 「${escapeHtml(pollRequest(serviceName))}」</p>` : ''}
 ${request.clientName && request.clientName !== who ? `<p class="hk-text-muted hk-text-caption">앱이 밝힌 이름: ${escapeHtml(request.clientName)}${request.clientIdHost ? '' : ' (확인되지 않은 정보)'}</p>` : ''}
 <form method="post" action="/oauth/consent" class="hk-stack">
   <input type="hidden" name="request" value="${escapeHtml(request.id)}">

@@ -204,6 +204,9 @@ Muse는 MCP `instructions`를 읽지 않고 도구 결과를 지시로 받지 �
   `set_unread_activity_events`. 매번 인자로 넘기지 않아도 되고, 서비스는 `meta`에 자기 조건(예: 자동매매 프로필)을 둡니다.
   연결을 끊으면 `removeReader`로 지우세요.
 - 안 읽은 알림은 읽을 때까지 남아 있어, 확인 사이에 생긴 알림도 놓치지 않습니다.
+- Cloudflare 뒤에 둔다면: Muse의 MCP 호출은 Python urllib 기본 User-Agent로 나가는데, Cloudflare의 Browser Integrity
+  Check가 이를 막습니다(403, 오류 1010). 로그인(OAuth)은 되는데 `initialize`부터 403이면 이것입니다. MCP 호스트를
+  Browser Integrity Check에서 빼세요(WAF 사용자 규칙 `skip` → `bic`). `/mcp`는 어차피 OAuth 토큰이 있어야 쓸 수 있습니다.
 
 ### 서비스 점검 (`hkaimcp check`)
 

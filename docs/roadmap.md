@@ -38,3 +38,5 @@ Python 등 다른 언어로 만든 서비스도 `hkaimcp check`로 같은 동작
   사람이 Muse에게 "30분마다 `list_unread_activity`로 새 알림을 확인하고 알려 줘"라고 하면, 앱을 닫아도 도는 반복 작업(cron)이 생기고
   결과를 채팅과 푸시로 보냅니다. 밀어 넣기(웹훅, MCP events)는 없습니다. 한 번 호출에 45초가 넘으면 실패합니다.
   `readOnlyHint` 같은 표시와 상관없이 쓰기 도구는 실행 전에 사람에게 확인받습니다. (hkwallet이 이 방식)
+  실제 연결(2026-12-11): DCR로 `Muse`라는 이름, 돌아가는 곳 `agent.meta.ai`로 등록합니다. MCP 호출은 Muse의 샌드박스에서
+  Python urllib 기본 User-Agent로 나가서 Cloudflare Browser Integrity Check(오류 1010)에 막혔습니다. MCP 호스트만 그 검사에서 빼서 해결했습니다.

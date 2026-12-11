@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1
+
+- Per-connection unread compares times, not strings: a service that writes `createdAt` as `…+00:00` without
+  milliseconds (hkwallet) next to library events (`…Z`) no longer skips events. Test sends no longer set a reader's place.
+
 ## 0.10.0
 
 Unread activity per connection, for services with more than one polling app (first found on hkwallet with Meta Muse).

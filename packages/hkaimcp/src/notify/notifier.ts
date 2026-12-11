@@ -668,11 +668,14 @@ export function createNotifier(options: NotifierOptions) {
         return { events: view(rows), more: rows.length === limit };
       }
       const position = await store.getReadPosition(owner, input.reader);
-      const since = position?.at ?? input.since ?? iso(Date.now() - 86_400_000);
+      // Compare times, not strings: services write createdAt as `…Z` or `…+00:00`, with or without milliseconds.
+      const time = (value: string) => Date.parse(value) || 0;
+      const since = time(position?.at ?? input.since ?? iso(Date.now() - 86_400_000));
       const seen = new Set(position?.ids ?? []);
       // Newest first from the store; reversed it is oldest first, and events of the same time in the order they were added.
       const fresh = (await store.recentEvents(owner, 1000))
-        .filter((event) => event.createdAt > since || (event.createdAt === since && !seen.has(event.id)))
+        .filter((event) => event.type !== 'test')
+        .filter((event) => time(event.createdAt) > since || (time(event.createdAt) === since && !seen.has(event.id)))
         .reverse();
       const wanted = fresh.filter(want);
       const rows = wanted.slice(0, limit);
@@ -681,13 +684,14 @@ export function createNotifier(options: NotifierOptions) {
       if (fresh.length) {
         // Everything shown, and everything left out before it, is passed. With more to come, stop at the last shown.
         const upto = (more ? rows.at(-1) : fresh.at(-1)) as NotifyEvent;
+        const at = time(upto.createdAt);
         const same = fresh
           .slice(0, fresh.indexOf(upto) + 1)
-          .filter((event) => event.createdAt === upto.createdAt)
+          .filter((event) => time(event.createdAt) === at)
           .map((event) => event.id);
         await store.setReadPosition(owner, input.reader, {
-          at: upto.createdAt,
-          ids: upto.createdAt === position?.at ? [...seen, ...same] : same,
+          at: iso(at),
+          ids: position && at === since ? [...seen, ...same] : same,
           updatedAt: iso(),
         });
       }

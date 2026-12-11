@@ -281,6 +281,28 @@ for (const [name, makeStore] of notifyStores) {
         (await notifier.unread('carol', { reader: 'grant:a', limit: 2 })).events.map((e) => e.n),
         [9],
       );
+      // Mixed time formats (a service writing +00:00 without milliseconds next to library events): compared as times.
+      const store = memoryNotifyStore();
+      const mixed = createNotifier({ store, events: EVENTS, serviceName: 's' });
+      const ev = (id: string, n: number, createdAt: string) => ({
+        id,
+        owner: 'dave',
+        type: 'item.created',
+        payload: { n },
+        text: '',
+        createdAt,
+        readAt: null,
+      });
+      await store.addEvent(ev('m1', 1, '2026-12-11T10:00:00.000Z'), []);
+      await mixed.unread('dave', { reader: 'r', since: '2026-12-11T00:00:00Z' });
+      // The same instant written as +00:00 sorts before …00.000Z as a string; as a time it is equal and not seen yet.
+      await store.addEvent(ev('m2', 2, '2026-12-11T10:00:00+00:00'), []);
+      await store.addEvent(ev('m3', 3, '2026-12-11T10:00:01+00:00'), []);
+      assert.deepEqual(
+        (await mixed.unread('dave', { reader: 'r' })).events.map((e) => e.n),
+        [2, 3],
+      );
+      assert.equal((await mixed.unread('dave', { reader: 'r' })).events.length, 0);
       const late = await notifier.unread('carol', { reader: 'grant:new', since: new Date(Date.now() + 60_000).toISOString() });
       assert.equal(late.events.length, 0, 'a new reader starts at since');
     });

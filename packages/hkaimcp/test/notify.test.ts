@@ -569,6 +569,10 @@ describe('registerNotificationTools', () => {
       '60분마다 메모장 커넥터의 list_unread_activity로 새 메모를 확인하고, 있으면 알려 줘',
     );
     assert.match(pollRequest('X', { what: 'DM' }), /DM을\(를\) 확인/);
+    assert.equal(
+      pollRequest('Notes', { language: 'en' }),
+      'Every 30 minutes, check new notifications with list_unread_activity on the Notes connector and tell me if there is anything new.',
+    );
   });
 
   it('acts for the given owner and maps errors', async () => {
@@ -613,7 +617,14 @@ describe('several processes deliver each notification once (claimDue)', () => {
         };
         const a = open();
         const b = open();
-        return [sqliteNotifyStore(a), sqliteNotifyStore(b), async () => (a.close(), b.close())];
+        return [
+          sqliteNotifyStore(a),
+          sqliteNotifyStore(b),
+          async () => {
+            a.close();
+            b.close();
+          },
+        ];
       },
     ],
   ];

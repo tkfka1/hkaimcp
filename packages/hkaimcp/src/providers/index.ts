@@ -135,11 +135,18 @@ export const providers = { grok, bearer, paseo, discord, 'mcp-events': mcpEvents
  * MCP instructions and treats tool results as data, so this has to come from the person: show it on the consent page
  * and next to the connection. Unread events stay until read, so nothing between two checks is lost.
  */
-export function pollRequest(serviceName: string, { minutes = 30, what = '새 알림' }: { minutes?: number; what?: string } = {}): string {
-  const last = what.charCodeAt(what.length - 1);
+export function pollRequest(
+  serviceName: string,
+  { minutes = 30, what, language = 'ko' }: { minutes?: number; what?: string; language?: 'ko' | 'en' } = {},
+): string {
+  if (language === 'en') {
+    return `Every ${minutes} minutes, check ${what ?? 'new notifications'} with list_unread_activity on the ${serviceName} connector and tell me if there is anything new.`;
+  }
+  const thing = what ?? '새 알림';
+  const last = thing.charCodeAt(thing.length - 1);
   // 을 after a final consonant, 를 after a vowel; 을(를) when the last letter is not Hangul.
   const particle = last >= 0xac00 && last <= 0xd7a3 ? ((last - 0xac00) % 28 ? '을' : '를') : '을(를)';
-  return `${minutes}분마다 ${serviceName} 커넥터의 list_unread_activity로 ${what}${particle} 확인하고, 있으면 알려 줘`;
+  return `${minutes}분마다 ${serviceName} 커넥터의 list_unread_activity로 ${thing}${particle} 확인하고, 있으면 알려 줘`;
 }
 export type ProviderId = keyof typeof providers;
 

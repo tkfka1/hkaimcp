@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0
+
+The public API is now stable: [STABILITY.md](STABILITY.md) lists what semantic versioning covers (the library API, store
+interfaces, stored data, what agents see over OAuth, MCP and webhooks, and `hkaimcp check`). Nothing breaks from 0.11.
+
+- Several processes can deliver notifications: `NotifyStore.claimDue` (optional) hands out due deliveries one at a time
+  under a lease, so each is sent by one process; `deliverDue` uses it when the store has it. The memory, SQLite
+  (`UPDATE … RETURNING`, also across processes sharing a file) and PostgreSQL (`FOR UPDATE SKIP LOCKED`) stores have it.
+  `leaseMs` (default 60 s): a delivery a process stopped on is sent again after it (at least once). Tested with two
+  notifiers on one SQLite file and on PostgreSQL.
+- `pollRequest(serviceName, { language: 'en' })` gives the sentence in English; Korean stays the default.
+- Docs in English (README, library README, template README, docs/), with Korean versions in `*.ko.md`.
+
 ## 0.11.0
 
 What each polling app receives is saved per connection (the same idea as `events` on webhook targets).

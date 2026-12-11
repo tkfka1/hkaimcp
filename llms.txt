@@ -36,6 +36,10 @@ New service: `npx degit tkfka1/hkaimcp/template my-service && cd my-service && n
 - `hkaimcp/check`: `checkService(url, { token, register })`, `formatReport(report)`; also the `hkaimcp check <url>` command (see Rules).
 - Errors: `HkaimcpError` with `code`: invalid_url, insecure_url, blocked_address, unresolvable, invalid_secret, response_too_large, challenge_failed, timeout.
 
+## Stability
+
+- From 1.0 hkaimcp follows semantic versioning: https://raw.githubusercontent.com/tkfka1/hkaimcp/main/STABILITY.md
+
 ## Rules
 
 - Do not re-implement OAuth, notifications, webhook signing or URL safety checks; use hkaimcp.

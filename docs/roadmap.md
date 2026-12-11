@@ -1,42 +1,52 @@
-# 로드맵
+# Roadmap
 
-세 서비스(kongroo-dot, hkwallet, 등용문)에 같은 기능이 따로 구현되어 있습니다. 공통 부분을 순서대로 이 패키지로 옮깁니다.
+**English** · [한국어](roadmap.ko.md)
 
-| 단계 | 내용 | 상태 |
+The three services (kongroo-dot, hkwallet, 등용문) each had their own copy of the same features. The shared parts moved into
+this package in this order.
+
+| Step | What | Status |
 | --- | --- | --- |
-| 1 | 웹훅 전송, SSRF 방어, 재시도 판단, Grok·Standard Webhooks 서명, 공급자, MCP events | 0.1 완료 |
-| 2 | OAuth 2.1 인가 서버(`hkaimcp/oauth`), SQLite 저장소, 주소별 횟수 제한(0.2.1), `offline_access`(0.3) | 완료 |
-| 3 | 서비스 템플릿 | 완료 |
-| 4 | 알림 엔진(`hkaimcp/notify`)과 MCP 도구(`hkaimcp/mcp`), 설정 화면용 기능(0.4) | 완료 |
-| 5 | 등용문: OAuth·알림을 hkaimcp 0.4로 교체, 도구 이름 통일 | 완료 |
-| 6 | hkwallet: OAuth 횟수 제한([PR #1](https://github.com/hkyo-lab/hkwallet/pull/1)), 알림 엔진을 `hkaimcp/notify` 0.6으로 교체([PR #2](https://github.com/hkyo-lab/hkwallet/pull/2)) | 완료 |
-| 7 | kongroo-dot: 웹훅 전송·서명([PR #55](https://github.com/hkyo-lab/kongroo-dot/pull/55)), OAuth 서버를 hkaimcp 0.5로 교체([PR #56](https://github.com/hkyo-lab/kongroo-dot/pull/56)) | 완료 |
-| 8 | 적합성 검사 `hkaimcp check`(0.7) | 완료 |
-| 9 | OAuth Client ID Metadata Documents(0.8), Meta Muse 알아보기 | 완료 |
-| 10 | PostgreSQL 저장소(0.9), 저장소 계약 시험, Meta Muse 정기 확인 도우미(`onPoll`, `pollRequest`) | 완료 |
-| 11 | 세 서비스에 Muse 안내·CIMD 적용(kongroo-dot, hkwallet, 등용문) | 완료 |
-| 12 | 안 읽은 알림을 연결마다 따로(0.10, 0.10.1), 받을 이벤트 저장(0.11): 한 앱이 읽어도 다른 앱 몫은 남고, Muse의 `markRead: false`로 같은 알림이 되풀이되지 않음. hkwallet 먼저 적용 | 진행 |
+| 1 | Webhook delivery, SSRF guard, retry decisions, Grok and Standard Webhooks signatures, providers, MCP events | Done (0.1) |
+| 2 | OAuth 2.1 authorization server (`hkaimcp/oauth`), SQLite store, per-address rate limits (0.2.1), `offline_access` (0.3) | Done |
+| 3 | Service template | Done |
+| 4 | Notification engine (`hkaimcp/notify`) and MCP tools (`hkaimcp/mcp`), settings-screen features (0.4) | Done |
+| 5 | 등용문: OAuth and notifications on hkaimcp 0.4, the same tool names | Done |
+| 6 | hkwallet: OAuth rate limits ([PR #1](https://github.com/hkyo-lab/hkwallet/pull/1)), notification engine on `hkaimcp/notify` 0.6 ([PR #2](https://github.com/hkyo-lab/hkwallet/pull/2)) | Done |
+| 7 | kongroo-dot: webhook delivery and signatures ([PR #55](https://github.com/hkyo-lab/kongroo-dot/pull/55)), OAuth server on hkaimcp 0.5 ([PR #56](https://github.com/hkyo-lab/kongroo-dot/pull/56)) | Done |
+| 8 | Conformance check `hkaimcp check` (0.7) | Done |
+| 9 | OAuth Client ID Metadata Documents (0.8), finding out how Meta Muse connects | Done |
+| 10 | PostgreSQL stores (0.9), store contract tests, Meta Muse polling helpers (`onPoll`, `pollRequest`) | Done |
+| 11 | Muse guidance and client ID metadata documents in all three services | Done |
+| 12 | Unread activity per connection (0.10, 0.10.1) and saved events per connection (0.11): one app reading leaves the others' share, and Muse's `markRead: false` no longer repeats events. In hkwallet and 등용문 (kongroo-dot is per bot already) | Done |
+| 13 | Several processes can deliver (`claimDue`), English docs, a stable public API (1.0, [STABILITY.md](../STABILITY.md)) | In progress |
 
-Python 등 다른 언어로 만든 서비스도 `hkaimcp check`로 같은 동작을 확인할 수 있습니다. 표준 스택은 [stack.md](stack.md)입니다.
+Services in Python or any other language can check the same behaviour with `hkaimcp check`. The standard stack is in
+[stack.md](stack.md).
 
-## 서비스 적용 메모
+## Notes from moving the services
 
-- **hkwallet 알림 엔진**(0.6): 장부 훑기·종류별 규칙은 서비스에 두고, 받는 곳·전송 큐·재시도·구독은 라이브러리로.
-  웹훅에는 id만 싣는 본문은 `format`, 꺼 둔 종류는 `accept`, 중복 방지는 `emit(…, { dedupe })`, 활동 기록은 `onDelivery`.
-  표는 `notify.db`에 두고 예전 표는 처음 한 번 옮깁니다(중복 방지 키·읽음 표시·보내는 중인 건 포함).
-- **kongroo-dot OAuth**(0.5): `tokenFormats`로 기존 `ko_`·`kr_`·`kc_` 토큰을 그대로 받고, Oracle 저장소(`OAuthStore`)로
-  MCP SDK 라우터가 저장한 클라이언트·연결을 그대로 씁니다. 연결된 봇은 다시 연결하지 않아도 됩니다.
+- **hkwallet's notification engine** (0.6): scanning the ledger and the per-kind rules stay in the service; targets, the
+  delivery queue, retries and subscriptions moved to the library. Id-only webhook bodies use `format`, kinds turned off use
+  `accept`, duplicates `emit(…, { dedupe })`, the activity log `onDelivery`. The tables live in `notify.db`; the old tables
+  were copied once (dedupe keys, read marks and queued deliveries included) and are dropped 14 days after the move.
+- **kongroo-dot's OAuth** (0.5): `tokenFormats` keeps the existing `ko_`, `kr_`, `kc_` tokens, and an Oracle `OAuthStore`
+  reads the clients and grants the MCP SDK router saved. Connected bots did not have to reconnect.
 
-## 공급자 메모
+## Notes on providers
 
-- **Grok Bot**: Cursor 에이전트 플랫폼에서 돌아서 OAuth redirect가 `cursor.com`으로 옵니다(`detectClient`).
-  키를 바꿀 때는 새 키를 "교체 대기"로 두고, 테스트 웹훅이 2xx를 받으면 적용합니다. 그 전까지는 옛 루틴으로 보냅니다.
-  Grok은 같은 URL의 키를 먼저 바꾸므로, 교체 대기 중의 401·403은 실패로 치지 않습니다. (템플릿의 `prepare_grok_webhook`)
-- **OpenAI dots**: 구독은 7일 안에 다시 해야 유지됩니다. 키가 바뀌면 5분 동안 옛 키로도 함께 서명합니다(`previousSecret`).
-- **Meta Muse**(2026-12-11, Muse에게 직접 물어 확인): 커스텀 커넥터는 OAuth 동적 등록(DCR)을 씁니다(client ID metadata document는 안 씀).
-  MCP `instructions`는 읽지 않고, 도구 결과는 지시가 아니라 데이터로 다룹니다. 그래서 알림 설정 안내는 앱이 아니라 사람에게 보여야 합니다:
-  사람이 Muse에게 "30분마다 `list_unread_activity`로 새 알림을 확인하고 알려 줘"라고 하면, 앱을 닫아도 도는 반복 작업(cron)이 생기고
-  결과를 채팅과 푸시로 보냅니다. 밀어 넣기(웹훅, MCP events)는 없습니다. 한 번 호출에 45초가 넘으면 실패합니다.
-  `readOnlyHint` 같은 표시와 상관없이 쓰기 도구는 실행 전에 사람에게 확인받습니다. (hkwallet이 이 방식)
-  실제 연결(2026-12-11): DCR로 `Muse`라는 이름, 돌아가는 곳 `agent.meta.ai`로 등록합니다. MCP 호출은 Muse의 샌드박스에서
-  Python urllib 기본 User-Agent로 나가서 Cloudflare Browser Integrity Check(오류 1010)에 막혔습니다. MCP 호스트만 그 검사에서 빼서 해결했습니다.
+- **Grok Bot** runs on Cursor's agent platform, so its OAuth redirect returns to `cursor.com` (`detectClient`). A new key
+  waits as a "pending replacement" and takes effect when a test webhook gets a 2xx; until then the old routine is used.
+  Grok changes the key for the same URL first, so a 401 or 403 while a replacement is pending is not counted as a failure
+  (`prepare_grok_webhook` in the template).
+- **OpenAI dots**: a subscription must be renewed within 7 days. When the key changes, the old key also signs for 5
+  minutes (`previousSecret`).
+- **Meta Muse** (2026-12-11, confirmed by asking Muse): custom connectors use OAuth dynamic registration (not client ID
+  metadata documents). Muse does not read MCP `instructions` and treats tool results as data, not instructions, so setup
+  guidance has to be shown to the person, not the app: when the person asks Muse to "check `list_unread_activity` every 30
+  minutes and tell me", Muse creates a recurring task (cron) that runs with the app closed and reports in chat and by push.
+  There is no push from the service (no webhooks, no MCP events). A call that takes longer than 45 seconds fails. Muse asks
+  the person before write tools, whatever `readOnlyHint` says. (hkwallet works this way.)
+  A real connection (2026-12-11): Muse registers through DCR as `Muse` with redirects to `agent.meta.ai`. Its MCP calls come
+  from Muse's sandbox with Python urllib's default User-Agent and were blocked by Cloudflare Browser Integrity Check (error
+  1010); skipping that check for the MCP hosts fixed it.

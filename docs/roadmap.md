@@ -15,6 +15,7 @@
 | 9 | OAuth Client ID Metadata Documents(0.8), Meta Muse 알아보기 | 완료 |
 | 10 | PostgreSQL 저장소(0.9), 저장소 계약 시험, Meta Muse 정기 확인 도우미(`onPoll`, `pollRequest`) | 완료 |
 | 11 | 세 서비스에 Muse 안내·CIMD 적용(kongroo-dot, hkwallet, 등용문) | 완료 |
+| 12 | 안 읽은 알림을 연결마다 따로(0.10): 한 앱이 읽어도 다른 앱 몫은 남고, Muse의 `markRead: false`로 같은 알림이 되풀이되지 않음. hkwallet 먼저 적용 | 진행 |
 
 Python 등 다른 언어로 만든 서비스도 `hkaimcp check`로 같은 동작을 확인할 수 있습니다. 표준 스택은 [stack.md](stack.md)입니다.
 

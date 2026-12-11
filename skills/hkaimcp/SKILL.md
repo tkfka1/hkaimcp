@@ -12,7 +12,7 @@ Docs index: https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt — r
 hkaimcp is not on npm. `npm install hkaimcp` returns 404. Use the GitHub Release tarball:
 
 ```sh
-npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.9.0/hkaimcp-0.9.0.tgz
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.10.0/hkaimcp-0.10.0.tgz
 ```
 
 Check https://github.com/tkfka1/hkaimcp/releases for a newer version and use its URL.
@@ -25,7 +25,7 @@ Check https://github.com/tkfka1/hkaimcp/releases for a newer version and use its
 4. When something agents should hear about happens, call `notifier.emit(OWNER, type, data, text)` and add the type to `EVENTS` in `src/notify.ts`.
 5. Rename `tokenPrefix` in `src/config.ts`. Update tests in `test/` for the new feature.
 6. `npm run check` must pass.
-7. Start the server and run `HKAIMCP_TOKEN=<key> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.9.0/hkaimcp-0.9.0.tgz hkaimcp check http://localhost:8787/mcp --register` with a key from the web screen. No `must` check may fail.
+7. Start the server and run `HKAIMCP_TOKEN=<key> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.10.0/hkaimcp-0.10.0.tgz hkaimcp check http://localhost:8787/mcp --register` with a key from the web screen. No `must` check may fail.
 
 ## Existing service
 

@@ -131,6 +131,23 @@ describe('template: OAuth + MCP end to end', () => {
     await client.close();
   });
 
+  it('polling: each connection keeps its own place (one app reading does not hide events from another)', async () => {
+    const one = await connect(['read', 'write']);
+    const two = await connect(['read']);
+    await one.client.callTool({ name: 'list_unread_activity', arguments: { limit: 100 } });
+    await two.client.callTool({ name: 'list_unread_activity', arguments: { limit: 100 } });
+    await one.client.callTool({ name: 'add_note', arguments: { title: '둘 다' } });
+    const read = async (c: typeof one, args: Record<string, unknown> = {}) =>
+      JSON.parse(text(await c.client.callTool({ name: 'list_unread_activity', arguments: args }))).events.map(
+        (e: { title: string }) => e.title,
+      );
+    assert.deepEqual(await read(one, { markRead: false }), ['둘 다']);
+    assert.deepEqual(await read(one, { markRead: false }), [], 'markRead=false still moves this connection on (Meta Muse)');
+    assert.deepEqual(await read(two, { types: ['note.created'] }), ['둘 다'], 'the other connection still gets it');
+    await one.client.close();
+    await two.client.close();
+  });
+
   it('a revoked grant stops working', async () => {
     const { client, agent } = await connect(['read']);
     const { grants } = await (await fetch(`${app.base}/api/connections`, { headers: { cookie } })).json();

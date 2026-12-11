@@ -20,7 +20,7 @@ byte against kongroo-dot's implementation.
 From the GitHub Release (no npm account needed):
 
 ```sh
-npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz
 ```
 
 For a newer version, change the version in the URL (see [Releases](https://github.com/tkfka1/hkaimcp/releases)).
@@ -229,7 +229,7 @@ Checks that a running MCP service answers the way Claude, ChatGPT (dots), Grok B
 language: all it needs is the URL.
 
 ```sh
-npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz \
+npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz \
   hkaimcp check https://your-service/mcp
 ```
 

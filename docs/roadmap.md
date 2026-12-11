@@ -19,7 +19,7 @@ this package in this order.
 | 10 | PostgreSQL stores (0.9), store contract tests, Meta Muse polling helpers (`onPoll`, `pollRequest`) | Done |
 | 11 | Muse guidance and client ID metadata documents in all three services | Done |
 | 12 | Unread activity per connection (0.10, 0.10.1) and saved events per connection (0.11): one app reading leaves the others' share, and Muse's `markRead: false` no longer repeats events. In hkwallet and 등용문 (kongroo-dot is per bot already) | Done |
-| 13 | Several processes can deliver (`claimDue`), English docs, a stable public API (1.0, [STABILITY.md](../STABILITY.md)) | In progress |
+| 13 | Several processes can deliver (`claimDue`), English docs, a stable public API (1.0, [STABILITY.md](../STABILITY.md)) | Done (1.0.0) |
 
 Services in Python or any other language can check the same behaviour with `hkaimcp check`. The standard stack is in
 [stack.md](stack.md).

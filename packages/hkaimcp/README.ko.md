@@ -19,7 +19,7 @@
 GitHub Release에서 받습니다(npm 계정 불필요).
 
 ```sh
-npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz
+npm i https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz
 ```
 
 새 버전은 [Releases](https://github.com/tkfka1/hkaimcp/releases)에서 주소의 버전만 바꿔 받습니다.
@@ -217,7 +217,7 @@ Muse는 MCP `instructions`를 읽지 않고 도구 결과를 지시로 받지 �
 어떤 언어로 만든 서비스든 주소만 있으면 됩니다.
 
 ```sh
-npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz \
+npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz \
   hkaimcp check https://내-서비스/mcp
 ```
 

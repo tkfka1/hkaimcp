@@ -18,7 +18,7 @@
 | 10 | PostgreSQL 저장소(0.9), 저장소 계약 시험, Meta Muse 정기 확인 도우미(`onPoll`, `pollRequest`) | 완료 |
 | 11 | 세 서비스에 Muse 안내·CIMD 적용(kongroo-dot, hkwallet, 등용문) | 완료 |
 | 12 | 안 읽은 알림을 연결마다 따로(0.10, 0.10.1), 받을 이벤트 저장(0.11): 한 앱이 읽어도 다른 앱 몫은 남고, Muse의 `markRead: false`로 같은 알림이 되풀이되지 않음. hkwallet·등용문 적용(콩그루닷은 봇마다 따로라 해당 없음) | 완료 |
-| 13 | 여러 프로세스에서 알림 보내기(`claimDue`), 영어 문서, 공개 API 고정(1.0, [STABILITY.md](../STABILITY.md)) | 진행 |
+| 13 | 여러 프로세스에서 알림 보내기(`claimDue`), 영어 문서, 공개 API 고정(1.0, [STABILITY.ko.md](../STABILITY.ko.md)) | 완료(1.0.0) |
 
 Python 등 다른 언어로 만든 서비스도 `hkaimcp check`로 같은 동작을 확인할 수 있습니다. 표준 스택은 [stack.ko.md](stack.ko.md)입니다.
 

@@ -29,8 +29,8 @@ production. Signatures are tested byte for byte against kongroo-dot's implementa
 Checks that a running MCP service answers the way clients expect, whatever language it is written in.
 
 ```sh
-npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz hkaimcp check https://your-service/mcp
-HKAIMCP_TOKEN=<key> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz hkaimcp check http://localhost:8787/mcp --register
+npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz hkaimcp check https://your-service/mcp
+HKAIMCP_TOKEN=<key> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz hkaimcp check http://localhost:8787/mcp --register
 ```
 
 With a token it also checks the tools; with `--register` it also registers a client and checks PKCE. The full list is in the
@@ -51,17 +51,17 @@ Build an MCP service that <does what> from the tkfka1/hkaimcp template.
 - Replace the example feature, notes (src/notes.ts, the note tools in src/mcp.ts, the notes tab on the screen), with <the feature>.
 - Keep OAuth, API keys and notifications (Grok Bot, Paseo, Discord, OpenAI dots, Meta Muse) as they are; report what happens in the new feature with notifier.emit.
 - Update the tests for the new feature; `npm run check` must pass at the end.
-- Finally start the server and, with a key made on its screen, run `HKAIMCP_TOKEN=<key> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz hkaimcp check http://localhost:8787/mcp --register`. No `must` check may fail.
+- Finally start the server and, with a key made on its screen, run `HKAIMCP_TOKEN=<key> npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz hkaimcp check http://localhost:8787/mcp --register`. No `must` check may fail.
 ```
 
 **An existing service**
 
 ```text
 Move this service's MCP connection code onto hkaimcp. First read https://raw.githubusercontent.com/tkfka1/hkaimcp/main/llms.txt.
-- hkaimcp is not on npm. Install it with `npm i https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz`.
+- hkaimcp is not on npm. Install it with `npm i https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz`.
 - Replace hand-written OAuth, webhook signing and sending, and private-address blocking with hkaimcp's oauth, webhooks, providers and events. Do not add features that are not there.
 - Do not change what connected agents rely on: the MCP URL, scope names, token format, notification bodies.
-- Run the tests before and after and show the results. Also start the server and run `npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v0.11.0/hkaimcp-0.11.0.tgz hkaimcp check <MCP URL>` before and after; no `must` check may fail.
+- Run the tests before and after and show the results. Also start the server and run `npx -y --package https://github.com/tkfka1/hkaimcp/releases/download/v1.0.0/hkaimcp-1.0.0.tgz hkaimcp check <MCP URL>` before and after; no `must` check may fail.
 ```
 
 **A new notification**

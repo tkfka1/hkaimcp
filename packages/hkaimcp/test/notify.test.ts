@@ -200,7 +200,10 @@ for (const [name, makeStore] of notifyStores) {
       await notifier.deliverDue();
       const hit = hooks.at('/dots').at(-1) as Hit;
       assert.equal(hit.headers['x-mcp-subscription-id'], sub.id);
-      assert.equal(JSON.parse(hit.body).n, 1);
+      const occurrence = JSON.parse(hit.body);
+      assert.deepEqual(Object.keys(occurrence).sort(), ['cursor', 'data', 'eventId', 'name', 'timestamp'], 'no top-level type');
+      assert.deepEqual([occurrence.name, occurrence.data.n, occurrence.data.type], ['item.created', 1, 'item.created']);
+      assert.equal(hit.headers['webhook-id'], occurrence.eventId, 'ChatGPT: webhook-id is the event id');
 
       await notifier.unsubscribe('alice', 'grant:1', { name: 'item.created', delivery: { mode: 'webhook', url: hooks.url('/dots') } });
       assert.equal((await notifier.status('alice')).targets.length, 0);
@@ -573,6 +576,70 @@ describe('registerNotificationTools', () => {
       pollRequest('Notes', { language: 'en' }),
       'Every 30 minutes, check new notifications with list_unread_activity on the Notes connector and tell me if there is anything new.',
     );
+  });
+
+  it('MCP events: answers the draft (ChatGPT) and the final extension (SEP-3415) each in its own version', async (t) => {
+    const hooks = await receiver();
+    const server = new McpServer({ name: 't', version: '1' });
+    const events = [
+      ...EVENTS,
+      { name: 'order.paid', description: 'Paid.', payloadSchema: { type: 'object' }, inputSchema: { type: 'object' } },
+    ];
+    const notifier = createNotifier({ store: memoryNotifyStore(), events, serviceName: 'T', policy: 'local', post: hooks.post });
+    registerNotificationTools(server, notifier, { owner: 'alice', subscriber: 'grant:1' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const client = new Client({ name: 'c', version: '1' });
+    // The SDK client drops capabilities it does not know, so read initialize's result off the wire.
+    const toClient = a.send.bind(a);
+    let capabilities: Record<string, Record<string, unknown>> = {};
+    a.send = (message, sendOptions) => {
+      const result = (message as { result?: { capabilities?: typeof capabilities } }).result;
+      if (result?.capabilities) capabilities = result.capabilities;
+      return toClient(message, sendOptions);
+    };
+    t.after(() => hooks.close());
+    await client.connect(b);
+    assert.ok(capabilities.events, 'ChatGPT looks here');
+    assert.ok(capabilities.extensions?.['io.modelcontextprotocol/events'], 'the final extension is declared here');
+
+    const secret = generateWebhookSecret();
+    const _meta = { 'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/events': {} } } };
+    const call = (method: string, params: Record<string, unknown>) => client.request({ method, params } as never, z.looseObject({}));
+    const codeOf = (p: Promise<unknown>) => p.then(() => 0).catch((error: McpError) => error.code);
+    const webhook = (path: string) => ({ mode: 'webhook', url: hooks.url(path), secret });
+
+    hooks.reply(() => ({ status: 200, body: '{"challenge":"wrong"}' }));
+    assert.equal(await codeOf(call('events/subscribe', { name: 'item.created', delivery: webhook('/x') })), -32015);
+    assert.equal(await codeOf(call('events/subscribe', { _meta, name: 'item.created', delivery: webhook('/x') })), -32027);
+    assert.equal(await codeOf(call('events/subscribe', { name: 'nope', delivery: webhook('/x') })), -32602);
+    assert.equal(await codeOf(call('events/subscribe', { _meta, name: 'nope', delivery: webhook('/x') })), -32023);
+
+    hooks.reply((hit) => {
+      const body = JSON.parse(hit.body);
+      return { status: hit.path === '/retry' && body.eventId ? 503 : 200, body: JSON.stringify({ challenge: body.challenge }) };
+    });
+    const sub = await call('events/subscribe', { _meta, name: 'item.created', delivery: webhook('/final') });
+    assert.equal(sub.resultType, 'complete');
+    assert.equal((await call('events/list', { _meta })).resultType, 'complete');
+    assert.equal((await call('events/list', {})).resultType, undefined);
+    await notifier.emit('alice', 'item.created', { n: 1 });
+    await notifier.deliverDue();
+    const hit = hooks.at('/final').at(-1) as Hit;
+    assert.ok(verifyStandardWebhook({ headers: hit.headers as Record<string, string>, body: hit.body, secret }));
+    assert.match(String(hit.headers['webhook-id']), /^msg_[A-Za-z0-9-]+$/);
+    assert.ok(!String(hit.headers['webhook-id']).includes(JSON.parse(hit.body).eventId), 'not derived from the event id');
+    // Unsubscribing in the final extension sends only the URL.
+    await call('events/unsubscribe', { _meta, name: 'item.created', delivery: { url: hooks.url('/final') } });
+    assert.equal((await notifier.status('alice')).targets.length, 0);
+
+    // Arguments are part of a subscription's identity, and refused where the event takes none.
+    const eu = await call('events/subscribe', { name: 'order.paid', arguments: { region: 'eu', tier: 1 }, delivery: webhook('/o') });
+    const same = await call('events/subscribe', { name: 'order.paid', arguments: { tier: 1, region: 'eu' }, delivery: webhook('/o') });
+    const us = await call('events/subscribe', { name: 'order.paid', arguments: { region: 'us' }, delivery: webhook('/o') });
+    assert.equal(eu.id, same.id);
+    assert.notEqual(eu.id, us.id);
+    assert.equal(await codeOf(call('events/subscribe', { name: 'item.created', arguments: { x: 1 }, delivery: webhook('/o') })), -32602);
   });
 
   it('acts for the given owner and maps errors', async () => {

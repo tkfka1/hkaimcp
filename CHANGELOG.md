@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0
+
+MCP events became an official extension ([SEP-3415](https://github.com/modelcontextprotocol/ext-events), final
+2026-11-19, beta). ChatGPT still documents the earlier draft, and the two disagree in places, so hkaimcp now speaks both:
+the final version to clients that declare `io.modelcontextprotocol/events` in their per-request capabilities, the draft to
+everyone else.
+
+- **Fixed:** without a `format` option, subscribers got the bare payload, whose top-level `type` marks a control message in
+  both versions, so clients could drop the event. They now get `{ eventId, name, timestamp, data, cursor }` with the payload
+  as `data`. Other webhooks (Grok, Paseo, Bearer, Discord, owner-managed) are unchanged.
+- **Fixed:** `events/unsubscribe` with only `delivery.url` (the final version) was refused.
+- **Fixed:** `arguments` of `events/subscribe` were ignored. They are now part of the subscription's identity and kept in
+  `target.meta.arguments` for `accept`; an event without an `inputSchema` refuses them. Existing subscriptions keep their ids.
+- Final version: error codes `-32027` (callback) and `-32023` (unknown event), `resultType`, a `webhook-id` per message.
+  Draft: `-32015`, and `webhook-id` equal to the event id, as before.
+- Both `capabilities.events` and `capabilities.extensions` are declared.
+- New exports in `hkaimcp/events`: `EVENTS_EXTENSION`, `EVENTS_ERROR`, `usesFinalEvents`, `eventOccurrence`.
+
+Not supported yet: the `poll` and `push` delivery modes, replay from a cursor, `gap` and `terminated` messages.
 ## 1.0.0
 
 The public API is now stable: [STABILITY.md](STABILITY.md) lists what semantic versioning covers (the library API, store

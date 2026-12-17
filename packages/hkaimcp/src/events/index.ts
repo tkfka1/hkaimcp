@@ -5,12 +5,37 @@ import { type AddressPolicy, parseCallbackUrl } from '../webhooks/address.ts';
 import { type PostOptions, postWebhook } from '../webhooks/post.ts';
 
 /**
- * Server side of the MCP events extension (`events/list`, `events/subscribe`, `events/unsubscribe`),
- * as used by OpenAI dots. See https://developers.openai.com/plugins/build/mcp-events.
+ * Server side of the MCP events extension (`events/list`, `events/subscribe`, `events/unsubscribe`), webhook delivery.
+ *
+ * Two versions are in use. ChatGPT (OpenAI dots) follows the draft: https://developers.openai.com/plugins/build/mcp-events.
+ * The final extension is SEP-3415: https://github.com/modelcontextprotocol/ext-events. They differ in the error codes and
+ * in `webhook-id`, so the server answers in the version the client declares (`usesFinalEvents`), the draft otherwise.
  */
 
-/** JSON-RPC error code for a callback that failed verification. */
+/** The extension's identifier in `capabilities.extensions` (SEP-3415). */
+export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';
+/** JSON-RPC error code for a callback that failed verification, in the draft ChatGPT uses. */
 export const VERIFICATION_FAILED = -32015;
+/** JSON-RPC error codes of the final extension (SEP-3415). */
+export const EVENTS_ERROR = {
+  notFound: -32023,
+  forbidden: -32024,
+  resourceExhausted: -32025,
+  unsupported: -32026,
+  callbackEndpoint: -32027,
+} as const;
+
+/** Whether the request comes from a client that declares the final extension in its per-request capabilities. */
+export function usesFinalEvents(params: unknown): boolean {
+  const at = (value: unknown, key: string) => (isObject(value) ? value[key] : undefined);
+  const capabilities = at(at(params, '_meta'), 'io.modelcontextprotocol/clientCapabilities');
+  return isObject(at(at(capabilities, 'extensions'), EVENTS_EXTENSION));
+}
+
+/** The body of a webhook event delivery: an `EventOccurrence`. A top-level `type` would mark a control message instead. */
+export function eventOccurrence(event: { id: string; type: string; createdAt: string; data: Record<string, unknown> }) {
+  return { eventId: event.id, name: event.type, timestamp: event.createdAt, data: event.data, cursor: null };
+}
 /** Subscriptions expire unless the client subscribes again within this time. */
 export const MAX_SUBSCRIPTION_TTL_MS = 7 * 24 * 60 * 60_000;
 
@@ -61,7 +86,9 @@ export function parseSubscribeParams(
   const { name, arguments: args = {}, delivery, ttlMs = null } = params;
   if (typeof name !== 'string' || !names.includes(name)) throw invalid('Unknown event name');
   if (!isObject(args)) throw invalid('arguments must be an object');
-  if (!isObject(delivery) || delivery.mode !== 'webhook') throw invalid('delivery.mode must be webhook');
+  // The final extension's events/unsubscribe has only delivery.url; the draft also sends the mode.
+  if (!isObject(delivery) || (delivery.mode !== 'webhook' && (requireSecret || delivery.mode !== undefined)))
+    throw invalid('delivery.mode must be webhook');
   if (ttlMs !== null && (typeof ttlMs !== 'number' || !Number.isInteger(ttlMs) || ttlMs < 0))
     throw invalid('ttlMs must be a non-negative integer');
   const secret = requireSecret || delivery.secret !== undefined ? delivery.secret : '';
@@ -70,11 +97,21 @@ export function parseSubscribeParams(
   return { name, arguments: args, url: parseCallbackUrl(delivery.url, policy), secret, ttlMs };
 }
 
-/** A stable subscription id for the same subscriber, callback and event. */
-export function subscriptionId(subscriber: string, url: URL | string, name: string): string {
-  return `sub_${createHash('sha256')
-    .update(JSON.stringify([subscriber, String(url), name]))
-    .digest('hex')}`;
+/** JSON with sorted object keys, so equal arguments give equal text. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (!isObject(value)) return JSON.stringify(value) ?? 'null';
+  return `{${Object.keys(value)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
+    .join(',')}}`;
+}
+
+/** A stable subscription id for the same subscriber, callback, event and arguments. */
+export function subscriptionId(subscriber: string, url: URL | string, name: string, args: Record<string, unknown> = {}): string {
+  const key: unknown[] = [subscriber, String(url), name];
+  if (Object.keys(args).length) key.push(canonical(args));
+  return `sub_${createHash('sha256').update(JSON.stringify(key)).digest('hex')}`;
 }
 
 /** When the subscription expires: the requested TTL, clamped to between one minute and seven days. */

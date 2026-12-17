@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { HkaimcpError } from '../errors.ts';
-import { type EventDefinition, listEvents, parseSubscribeParams, refreshBefore, subscriptionId, verifyCallback } from '../events/index.ts';
+import {
+  type EventDefinition,
+  eventOccurrence,
+  listEvents,
+  parseSubscribeParams,
+  refreshBefore,
+  subscriptionId,
+  usesFinalEvents,
+  verifyCallback,
+} from '../events/index.ts';
 import { getProvider, grok, mcpEvents, type PushProvider } from '../providers/index.ts';
 import { generateWebhookSecret } from '../signing/standard-webhooks.ts';
 import { type AddressPolicy, parseCallbackUrl } from '../webhooks/address.ts';
@@ -79,6 +88,8 @@ export interface DeliveryView extends NotifyDelivery {
 }
 
 const iso = (ms = Date.now()) => new Date(ms).toISOString();
+/** On a subscription's `meta`: the client uses the final events extension (SEP-3415), not ChatGPT's draft. */
+const FINAL_EVENTS = 'finalEvents';
 const SECRET_OVERLAP_MS = 5 * 60_000;
 const VERIFIED_FOR_MS = 6 * 60 * 60_000;
 const manualId = (owner: string, provider: string) => `${provider}:${owner}`;
@@ -104,11 +115,17 @@ export function createNotifier(options: NotifierOptions) {
     return provider;
   };
 
-  const send = async (target: NotifyTarget, event: NotifyEvent) => {
-    const shaped = options.format?.(event, target) ?? { payload: event.payload, text: event.text };
+  /** MCP events subscribers get an event occurrence with the payload as `data`; other targets the payload itself. */
+  const defaultBody = (event: NotifyEvent, target: NotifyTarget): unknown =>
+    target.kind === 'subscription' ? eventOccurrence({ ...event, data: event.payload as Record<string, unknown> }) : event.payload;
+
+  const send = async (target: NotifyTarget, event: NotifyEvent, deliveryId?: string) => {
+    const shaped: { payload: unknown; text?: string } = options.format?.(event, target) ?? { payload: defaultBody(event, target) };
+    // ChatGPT expects webhook-id to be the event id; the final extension forbids that and wants one per message.
+    const messageId = deliveryId && target.meta?.[FINAL_EVENTS] ? `msg_${deliveryId}` : event.id;
     const request = providerOf(target).request(
       { id: target.id, secret: target.secret, previousSecret: target.previousSecret, previousSecretUntil: target.previousSecretUntil },
-      { id: event.id, payload: shaped.payload, text: shaped.text ?? event.text },
+      { id: messageId, payload: shaped.payload, text: shaped.text ?? event.text },
     );
     try {
       return (await postWebhook(target.url, request.body, { ...options.headers, ...request.headers }, post)).status;
@@ -281,7 +298,7 @@ export function createNotifier(options: NotifierOptions) {
           const event = await store.getEvent(delivery.eventId);
           const attempts = delivery.attempts + 1;
           let status = 0;
-          if (target && event) status = await send(target, event);
+          if (target && event) status = await send(target, event, delivery.id);
           const outcome = target && event ? deliveryOutcome(status, attempts, retry) : 'failed';
           await store.updateDelivery(delivery.id, {
             attempts,
@@ -514,7 +531,11 @@ export function createNotifier(options: NotifierOptions) {
     /** MCP events (OpenAI dots): prove the callback owns the secret, then store the subscription. */
     async subscribe(owner: string, subscriber: string, params: unknown) {
       const sub = parseSubscribeParams(params, { names: eventNames, policy });
-      const id = subscriptionId(`${owner}\n${subscriber}`, sub.url, sub.name);
+      // An event without an inputSchema takes no arguments; ignoring them would send events the client filtered out.
+      if (Object.keys(sub.arguments).length && !options.events.find((event) => event.name === sub.name)?.inputSchema)
+        throw new NotifyError(`${sub.name} takes no arguments`);
+      const id = subscriptionId(`${owner}\n${subscriber}`, sub.url, sub.name, sub.arguments);
+      const final = usesFinalEvents(params);
       const saved = await store.getTarget(id);
       if (!saved) await ensureRoom(owner, id);
       const fresh = saved?.secret === sub.secret && saved.verifiedAt && Date.parse(saved.verifiedAt) > Date.now() - VERIFIED_FOR_MS;
@@ -535,6 +556,10 @@ export function createNotifier(options: NotifierOptions) {
           previousSecretUntil: rotated ? Date.now() + SECRET_OVERLAP_MS : (saved?.previousSecretUntil ?? null),
           events: [sub.name],
           subscriber,
+          meta:
+            final || Object.keys(sub.arguments).length
+              ? { ...(final && { [FINAL_EVENTS]: true }), ...(Object.keys(sub.arguments).length && { arguments: sub.arguments }) }
+              : null,
           verifiedAt,
           expiresAt: Date.parse(expires),
           createdAt: saved?.createdAt ?? iso(),
@@ -545,7 +570,7 @@ export function createNotifier(options: NotifierOptions) {
 
     async unsubscribe(owner: string, subscriber: string, params: unknown) {
       const sub = parseSubscribeParams(params, { names: eventNames, policy, requireSecret: false });
-      const id = subscriptionId(`${owner}\n${subscriber}`, sub.url, sub.name);
+      const id = subscriptionId(`${owner}\n${subscriber}`, sub.url, sub.name, sub.arguments);
       const target = await store.getTarget(id);
       if (target && target.owner === owner && target.subscriber === subscriber) await store.deleteTarget(id);
       return {};

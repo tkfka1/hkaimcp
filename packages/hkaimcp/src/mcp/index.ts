@@ -6,7 +6,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { HkaimcpError } from '../errors.ts';
-import { VERIFICATION_FAILED } from '../events/index.ts';
+import { EVENTS_ERROR, EVENTS_EXTENSION, usesFinalEvents, VERIFICATION_FAILED } from '../events/index.ts';
 import { describeError, MANUAL_PROVIDERS, type Notifier } from '../notify/notifier.ts';
 import type { NotifyEvent } from '../notify/store.ts';
 
@@ -180,20 +180,28 @@ export function registerNotificationTools(server: McpServer, notifier: Notifier,
     );
   }
 
-  // MCP events extension (OpenAI dots). Not in the core protocol, so the SDK has no helper for it.
+  // MCP events extension. Not in the core protocol, so the SDK has no helper for it. ChatGPT (OpenAI dots) looks for
+  // `capabilities.events`; the final extension (SEP-3415) is declared under `capabilities.extensions`.
   if (context.read ?? true) {
-    server.server.registerCapabilities({ events: {} } as Parameters<typeof server.server.registerCapabilities>[0]);
+    server.server.registerCapabilities({
+      events: {},
+      extensions: { [EVENTS_EXTENSION]: {} },
+    } as Parameters<typeof server.server.registerCapabilities>[0]);
     const method = (name: string, handler: (params: unknown) => unknown) =>
       server.server.setRequestHandler(z.object({ method: z.literal(name), params: z.unknown().optional() }), async ({ params }) => {
         try {
-          return (await handler(params)) as Record<string, unknown>;
+          const result = (await handler(params)) as Record<string, unknown>;
+          return usesFinalEvents(params) ? { resultType: 'complete', ...result } : result;
         } catch (error) {
+          const final = usesFinalEvents(params);
           if (error instanceof HkaimcpError && (error.code === 'challenge_failed' || error.code === 'timeout')) {
-            throw new McpError(VERIFICATION_FAILED, 'Webhook verification failed', {
+            throw new McpError(final ? EVENTS_ERROR.callbackEndpoint : VERIFICATION_FAILED, 'Webhook verification failed', {
               reason: error.code === 'timeout' ? 'timeout' : 'challenge_failed',
             });
           }
           const message = describeError(error);
+          if (final && message === 'invalid_url: Unknown event name')
+            throw new McpError(EVENTS_ERROR.notFound, 'Unknown event name', { kind: 'event' });
           if (message) throw new McpError(ErrorCode.InvalidParams, message);
           throw error;
         }

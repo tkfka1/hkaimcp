@@ -139,7 +139,9 @@ describe('template: notifications', () => {
     assert.ok(
       verifyStandardWebhook({ headers: delivered?.headers as Record<string, string>, body: delivered?.body ?? '', secret: dotsSecret }),
     );
-    assert.equal(JSON.parse(delivered?.body ?? '{}').title, '닷츠');
+    const occurrence = JSON.parse(delivered?.body ?? '{}');
+    assert.deepEqual([occurrence.name, occurrence.data.title], ['note.created', '닷츠']);
+    assert.equal(occurrence.type, undefined, 'a top-level type would mark a control message');
 
     // A callback that does not echo the challenge is refused with the extension's error code.
     answer = () => ({ status: 200, body: '{"challenge":"wrong"}' });

@@ -76,6 +76,9 @@ const redirectTo = await oauth.approve(requestId, { subject: userId, scopes: ['r
 - 이미 운영 중인 OAuth를 옮길 때: `tokenFormats`로 기존 토큰 형식(`ko_` 등)을 유지하고, 기존 표를 읽는 `OAuthStore`를 만들면
   연결된 클라이언트가 끊기지 않습니다. `authMethods`로 받을 클라이언트 인증 방식을 제한합니다.
 - `offline_access`를 요청해도 받습니다. 권한 목록에는 나오지 않고 grant에만 남습니다.
+- `extraResources`: 같은 주소에서 MCP 엔드포인트를 여러 개 둡니다(사용자나 연결한 사이트마다 하나씩, 예: `/kongroo/mcp`). 있는 주소면
+  `{ name }`을 돌려주세요. 토큰은 승인한 엔드포인트에서만 통합니다. `authenticate(header, endpoint)`와 `unauthorized(invalid, endpoint)`에
+  요청받은 엔드포인트를 넘기세요.
 - `clientIdMetadataDocuments: true`: client_id가 HTTPS 주소인 클라이언트(OAuth Client ID Metadata Documents, MCP 2025-11-25)는
   등록 없이 그 주소의 JSON으로 확인합니다. 공개 주소만, 5 KB까지, `Cache-Control`대로(5분~하루) 저장소에 보관합니다.
   `client_id`가 자기 주소와 같아야 하고, secret은 받지 않으며, redirect는 문서에 적힌 것만 씁니다.

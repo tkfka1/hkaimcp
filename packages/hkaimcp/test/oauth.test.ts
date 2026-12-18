@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
@@ -726,5 +727,138 @@ describe('authMethods and stores without findCode', () => {
       );
     assert.equal((await exchange('w'.repeat(43)))?.status, 400);
     assert.equal((await exchange(verifier))?.status, 400, 'consumed by the failed attempt');
+  });
+});
+
+describe('several MCP endpoints behind one sign-in', () => {
+  const origin = 'https://m.example.com';
+  const main = `${origin}/mcp`;
+  const siteA = `${origin}/a/mcp`;
+  const siteB = `${origin}/b/mcp`;
+  const verifier = 'v'.repeat(43);
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const redirect = 'https://client.example.com/cb';
+  const setup = async () => {
+    const names = new Map([
+      [siteA, 'Site A'],
+      [siteB, 'Site B'],
+    ]);
+    const oauth = createOAuthServer({
+      issuer: origin,
+      resource: main,
+      consentUrl: '/consent',
+      scopes: { read: 'Read' },
+      store: memoryStore(),
+      resourceName: 'Main',
+      extraResources: async (url) => (names.has(url) ? { name: names.get(url) as string } : undefined),
+    });
+    const send = async (path: string, init?: RequestInit) => (await oauth.handle(new Request(new URL(path, origin), init))) as Response;
+    const client = await (
+      await send('/register', {
+        method: 'POST',
+        body: JSON.stringify({ redirect_uris: [redirect], token_endpoint_auth_method: 'none' }),
+      })
+    ).json();
+    const start = (resource?: string) => {
+      const query = new URLSearchParams({
+        client_id: client.client_id,
+        response_type: 'code',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        ...(resource && { resource }),
+      });
+      return send(`/authorize?${query}`);
+    };
+    const code = async (resource?: string) => {
+      const id = new URL((await start(resource)).headers.get('location') ?? '').searchParams.get('request') ?? '';
+      const view = await oauth.pending(id);
+      const url = new URL((await oauth.approve(id, { subject: 'owner' })) ?? '');
+      return { view, code: url.searchParams.get('code') ?? '' };
+    };
+    const token = async (params: Record<string, string>) => {
+      const body = new URLSearchParams({ client_id: client.client_id, ...params });
+      const response = await send('/token', { method: 'POST', body });
+      return (await response.json()) as Record<string, string>;
+    };
+    const exchange = (value: string, resource?: string) =>
+      token({ grant_type: 'authorization_code', code: value, code_verifier: verifier, ...(resource && { resource }) });
+    return { oauth, names, send, start, code, token, exchange };
+  };
+
+  it('describes each endpoint, and nothing that does not exist', async () => {
+    const { oauth, send } = await setup();
+    const at = async (path: string) =>
+      (await (await send(`/.well-known/oauth-protected-resource${path}`)).json()) as Record<string, unknown>;
+    assert.deepEqual([(await at('/a/mcp')).resource, (await at('/a/mcp')).resource_name], [siteA, 'Site A']);
+    assert.deepEqual([(await at('/mcp')).resource, (await at('')).resource], [main, main]);
+    assert.equal(await send('/.well-known/oauth-protected-resource/c/mcp'), undefined);
+    assert.equal(await send('/.well-known/oauth-protected-resource//evil.example.com/mcp'), undefined);
+    assert.match(
+      oauth.unauthorized(false, siteA).headers.get('www-authenticate') ?? '',
+      /resource_metadata="https:\/\/m\.example\.com\/\.well-known\/oauth-protected-resource\/a\/mcp"/,
+    );
+  });
+
+  it('a token works only for the endpoint the person approved', async () => {
+    const { oauth, code, exchange } = await setup();
+    const asked = await code(siteA);
+    assert.equal(asked.view?.resource, siteA);
+    // Without `resource` on the token request the approved endpoint still applies, not the main one.
+    const bearer = `Bearer ${(await exchange(asked.code)).access_token}`;
+    assert.equal((await oauth.authenticate(bearer, siteA))?.resource, siteA);
+    assert.equal(await oauth.authenticate(bearer, siteB), undefined);
+    assert.equal(await oauth.authenticate(bearer), undefined);
+    const plain = `Bearer ${(await exchange((await code()).code)).access_token}`;
+    assert.ok(await oauth.authenticate(plain));
+    assert.equal(await oauth.authenticate(plain, siteA), undefined);
+    assert.deepEqual((await oauth.grants('owner')).map((grant) => grant.resource).sort(), [siteA, main].sort());
+  });
+
+  it('refuses to move a code or a refresh token to another endpoint', async () => {
+    const { code, exchange, token, start } = await setup();
+    assert.equal((await exchange((await code(siteA)).code, siteB)).error, 'invalid_target');
+    const tokens = await exchange((await code(siteA)).code, siteA);
+    const refresh = { grant_type: 'refresh_token', refresh_token: tokens.refresh_token ?? '' };
+    assert.equal((await token({ ...refresh, resource: main })).error, 'invalid_target');
+    assert.ok((await token({ ...refresh, resource: siteA })).access_token);
+    for (const unknown of [`${origin}/c/mcp`, `${siteA}?x=1`, 'https://other.example.com/a/mcp'])
+      assert.equal(new URL((await start(unknown)).headers.get('location') ?? '').searchParams.get('error'), 'invalid_target');
+  });
+
+  it('never asks about URLs that cannot be an endpoint here', async () => {
+    const asked: string[] = [];
+    const oauth = createOAuthServer({
+      issuer: origin,
+      resource: main,
+      consentUrl: '/consent',
+      scopes: { read: 'Read' },
+      store: memoryStore(),
+      extraResources: (url) => {
+        asked.push(url);
+        return {};
+      },
+    });
+    const body = JSON.stringify({ redirect_uris: [redirect], token_endpoint_auth_method: 'none' });
+    const client = await ((await oauth.handle(new Request(`${origin}/register`, { method: 'POST', body }))) as Response).json();
+    for (const resource of ['https://other.example.com/a/mcp', `${siteA}?x=1`, `${siteA}#x`]) {
+      const query = new URLSearchParams({
+        client_id: client.client_id,
+        response_type: 'code',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        resource,
+      });
+      const response = (await oauth.handle(new Request(`${origin}/authorize?${query}`))) as Response;
+      assert.equal(new URL(response.headers.get('location') ?? '').searchParams.get('error'), 'invalid_target', resource);
+    }
+    assert.deepEqual(asked, []);
+  });
+
+  it('an endpoint that goes away stops its tokens', async () => {
+    const { oauth, names, code, exchange, token } = await setup();
+    const tokens = await exchange((await code(siteA)).code);
+    names.delete(siteA);
+    assert.equal(await oauth.authenticate(`Bearer ${tokens.access_token}`, siteA), undefined);
+    assert.equal((await token({ grant_type: 'refresh_token', refresh_token: tokens.refresh_token ?? '' })).error, 'invalid_grant');
   });
 });

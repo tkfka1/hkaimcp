@@ -26,6 +26,13 @@ export interface OAuthServerOptions {
    */
   tokenFormats?: { access?: string; refresh?: string; code?: string; clientSecret?: string };
   resourceName?: string;
+  /**
+   * More MCP endpoints on this origin that share the sign-in, e.g. one per tenant or connected site (`/kongroo/mcp`).
+   * Return its display name (or `{}`) for a URL that exists, `undefined` otherwise; asked again on every use, so an
+   * endpoint that goes away stops working at once. A token works only for the endpoint it was approved for: pass the
+   * endpoint to `authenticate` and `unauthorized`. `PendingView.resource` says which one the consent page is for.
+   */
+  extraResources?: (resource: string) => { name?: string } | undefined | Promise<{ name?: string } | undefined>;
   /** Redirect URIs on these origins are refused (your web and MCP origins are added automatically). */
   blockedRedirectOrigins?: string[];
   accessTokenTtlSec?: number;
@@ -52,6 +59,8 @@ export interface AccessInfo {
   subject: string;
   clientId: string;
   grantId: string;
+  /** The MCP endpoint the token is for. */
+  resource: string;
   scopes: string[];
   expiresAt: number;
   extra: Record<string, unknown> | null;
@@ -67,6 +76,8 @@ export interface PendingView {
   platform: 'grok' | 'muse' | undefined;
   /** For a client ID metadata document client: the host that published it. Show it so the person knows who asks. */
   clientIdHost: string | null;
+  /** The MCP endpoint the client asks for: `resource`, or one of `extraResources`. */
+  resource: string;
   scopes: { name: string; description: string }[];
   expiresAt: number;
 }
@@ -76,6 +87,7 @@ export interface GrantView {
   clientId: string;
   clientName: string | null;
   redirectLabel: string;
+  resource: string;
   scopes: string[];
   createdAt: number;
   refreshExpiresAt: number;
@@ -125,7 +137,7 @@ async function readLimited(request: Request, limit: number): Promise<string> {
 }
 
 /**
- * An OAuth 2.1 authorization server for one MCP resource, following the MCP authorization spec:
+ * An OAuth 2.1 authorization server for one MCP resource (or several, see `extraResources`), following the MCP authorization spec:
  * RFC 9728 resource metadata, RFC 8414 server metadata, RFC 7591 dynamic registration, PKCE (S256 only),
  * RFC 8707 resource indicators, refresh token rotation and RFC 7009 revocation.
  *
@@ -136,7 +148,6 @@ export function createOAuthServer(options: OAuthServerOptions) {
   if (issuer.pathname !== '/' || issuer.search || issuer.hash) throw new Error('issuer must be an origin without a path');
   const origin = issuer.origin;
   const resource = new URL(options.resource).href;
-  const resourcePath = new URL(resource).pathname;
   const prefix = options.tokenPrefix ?? 'hkm';
   if (!/^[a-z0-9]{1,16}$/i.test(prefix)) throw new Error('tokenPrefix must be 1 to 16 letters or digits');
   const formats = {
@@ -164,16 +175,30 @@ export function createOAuthServer(options: OAuthServerOptions) {
   };
   const consentUrl = new URL(options.consentUrl, origin);
   const blocked = [origin, consentUrl.origin, ...(options.blockedRedirectOrigins ?? [])];
-  const resourceMetadataUrl = `${origin}/.well-known/oauth-protected-resource${resourcePath === '/' ? '' : resourcePath}`;
+  const wellKnown = '/.well-known/oauth-protected-resource';
+  const metadataUrl = (of: string) => {
+    const { pathname } = new URL(of);
+    return `${origin}${wellKnown}${pathname === '/' ? '' : pathname}`;
+  };
+  const resourceMetadataUrl = metadataUrl(resource);
   const cimd =
     options.clientIdMetadataDocuments === true ? {} : options.clientIdMetadataDocuments ? options.clientIdMetadataDocuments : undefined;
 
-  const resourceMetadata = {
-    resource,
+  const describeResource = (url: string, name: string | undefined) => ({
+    resource: url,
     authorization_servers: [origin],
     scopes_supported: supported,
     bearer_methods_supported: ['header'],
-    ...(options.resourceName && { resource_name: options.resourceName }),
+    ...(name && { resource_name: name }),
+  });
+  const resourceMetadata = describeResource(resource, options.resourceName);
+
+  /** An endpoint of this server: the main one or an extra one on the same origin, without a query. */
+  const findResource = async (url: string): Promise<{ name?: string | undefined } | undefined> => {
+    if (url === resource) return { name: options.resourceName };
+    const parsed = new URL(url);
+    if (!options.extraResources || parsed.origin !== origin || parsed.search || parsed.hash) return undefined;
+    return options.extraResources(url);
   };
   const serverMetadata = {
     issuer: origin,
@@ -234,15 +259,17 @@ export function createOAuthServer(options: OAuthServerOptions) {
     return scopes.some((scope) => scope !== OFFLINE) || !fillDefaults ? scopes : [...defaults, ...scopes];
   };
 
-  const checkResource = (value: string | null) => {
-    if (value === null || value === '') return;
+  /** The endpoint a `resource` parameter (RFC 8707) names, or `undefined` when the client sent none. */
+  const readResource = async (value: string | null): Promise<string | undefined> => {
+    if (value === null || value === '') return undefined;
     let given: string;
     try {
       given = new URL(value).href;
     } catch {
       throw new OAuthError('invalid_target', 'Invalid resource');
     }
-    if (given !== resource) throw new OAuthError('invalid_target', 'Unknown resource');
+    if (!(await findResource(given))) throw new OAuthError('invalid_target', 'Unknown resource');
+    return given;
   };
 
   function redirectWith(uri: string, params: Record<string, string | null>): string {
@@ -338,8 +365,9 @@ export function createOAuthServer(options: OAuthServerOptions) {
     }
     if (state && Buffer.byteLength(state) > 2000) return fail('invalid_request', 'state is too long');
     let scopes: string[];
+    let target: string;
     try {
-      checkResource(params.get('resource'));
+      target = (await readResource(params.get('resource'))) ?? resource;
       scopes = parseScopes(params.get('scope')) ?? parseScopes(client.scope) ?? defaults;
     } catch (error) {
       if (error instanceof OAuthError) return fail(error.error, error.message);
@@ -352,7 +380,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
       state,
       codeChallenge: challenge,
       scopes,
-      resource,
+      resource: target,
       expiresAt: now() + 600,
       codeHash: null,
       subject: null,
@@ -423,7 +451,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
     }
     const params = new URLSearchParams(await readLimited(request, MAX_FORM));
     const client = await authenticateClient(params, request);
-    checkResource(params.get('resource'));
+    const target = await readResource(params.get('resource'));
     const grantType = params.get('grant_type');
 
     if (grantType === 'authorization_code') {
@@ -435,6 +463,9 @@ export function createOAuthServer(options: OAuthServerOptions) {
       const check = (pending: PendingAuthorization | undefined): Approved => {
         if (!pending || pending.clientId !== client.id || pending.expiresAt <= now() || !pending.subject || !pending.grantedScopes) {
           throw new OAuthError('invalid_grant', 'Authorization code expired or already used');
+        }
+        if (target !== undefined && target !== pending.resource) {
+          throw new OAuthError('invalid_target', 'The code was approved for another resource');
         }
         const redirectUri = params.get('redirect_uri') ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined);
         if (redirectUri !== pending.redirectUri) throw new OAuthError('invalid_grant', 'redirect_uri does not match');
@@ -454,7 +485,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
         redirectLabel: redirectLabel(new URL(pending.redirectUri)),
         subject: pending.subject,
         scopes: pending.grantedScopes,
-        resource,
+        resource: pending.resource,
         createdAt: now(),
         extra: pending.extra,
       });
@@ -465,8 +496,11 @@ export function createOAuthServer(options: OAuthServerOptions) {
       if (!formats.refresh.matches(refresh)) throw new OAuthError('invalid_grant', 'Invalid refresh token');
       const hash = hashToken(refresh);
       const grant = await store.findGrantByRefresh(hash);
-      if (!grant || grant.clientId !== client.id || grant.refreshExpiresAt <= now() || grant.resource !== resource) {
+      if (!grant || grant.clientId !== client.id || grant.refreshExpiresAt <= now() || !(await findResource(grant.resource))) {
         throw new OAuthError('invalid_grant', 'Refresh token expired or already used');
+      }
+      if (target !== undefined && target !== grant.resource) {
+        throw new OAuthError('invalid_target', 'The token was approved for another resource');
       }
       const asked = parseScopes(params.get('scope'), false);
       if (asked?.some((scope) => scope !== OFFLINE && !grant.scopes.includes(scope))) {
@@ -496,7 +530,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
 
   const routes: Record<string, (request: Request) => Promise<Response>> = {
     [new URL(resourceMetadataUrl).pathname]: async () => json(resourceMetadata),
-    '/.well-known/oauth-protected-resource': async () => json(resourceMetadata),
+    [wellKnown]: async () => json(resourceMetadata),
     '/.well-known/oauth-authorization-server': async () => json(serverMetadata),
     '/.well-known/openid-configuration': async () => json(serverMetadata),
     '/register': register,
@@ -505,10 +539,18 @@ export function createOAuthServer(options: OAuthServerOptions) {
     '/revoke': revoke,
   };
 
+  /** Metadata of an extra endpoint: its path after the well-known prefix (RFC 9728 3.1). */
+  async function extraMetadata(pathname: string): Promise<Response | undefined> {
+    if (!options.extraResources || !pathname.startsWith(`${wellKnown}/`)) return undefined;
+    const url = `${origin}${pathname.slice(wellKnown.length)}`;
+    const found = await findResource(url);
+    return found && json(describeResource(url, found.name));
+  }
+
   return {
     resourceMetadataUrl,
     metadata: { resource: resourceMetadata, server: serverMetadata },
-    /** Paths `handle` answers; route these to it. */
+    /** Paths `handle` answers; route these to it (with `extraResources`, also everything under the resource metadata path). */
     paths: Object.keys(routes),
 
     /**
@@ -518,7 +560,10 @@ export function createOAuthServer(options: OAuthServerOptions) {
     async handle(request: Request, info: { clientAddress?: string } = {}): Promise<Response | undefined> {
       const url = new URL(request.url);
       const route = routes[url.pathname];
-      if (!route) return undefined;
+      if (!route) {
+        const extra = await extraMetadata(url.pathname);
+        return extra && request.method === 'OPTIONS' ? new Response(null, { status: 204, headers: cors }) : extra;
+      }
       if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
       const endpoint = limited[url.pathname];
       const wait = endpoint && info.clientAddress ? limiter?.hit(endpoint, info.clientAddress) : undefined;
@@ -549,6 +594,7 @@ export function createOAuthServer(options: OAuthServerOptions) {
         redirectKind: redirectKind(url) ?? 'web',
         platform: detectClient(request.redirectUri, { clientId: request.clientId }),
         clientIdHost: isRegisteredId(request.clientId) ? null : URL.canParse(request.clientId) ? new URL(request.clientId).host : null,
+        resource: request.resource,
         scopes: request.scopes.filter((name) => name !== OFFLINE).map((name) => ({ name, description: options.scopes[name] ?? name })),
         expiresAt: request.expiresAt,
       };
@@ -593,42 +639,47 @@ export function createOAuthServer(options: OAuthServerOptions) {
       });
     },
 
-    /** Check `Authorization: Bearer <access token>`. Returns `undefined` for a missing, unknown or expired token. */
-    async authenticate(authorization: string | null | undefined): Promise<AccessInfo | undefined> {
+    /**
+     * Check `Authorization: Bearer <access token>`. Returns `undefined` for a missing, unknown or expired token, and for
+     * one approved for another endpoint. Pass the endpoint that was called when it is one of `extraResources`.
+     */
+    async authenticate(authorization: string | null | undefined, endpoint: string = resource): Promise<AccessInfo | undefined> {
       const value = bearerToken(authorization);
       if (!value || !formats.access.matches(value)) return undefined;
       const grant = await store.findGrantByAccess(hashToken(value));
-      if (!grant || grant.accessExpiresAt <= now() || grant.resource !== resource) return undefined;
+      if (!grant || grant.accessExpiresAt <= now() || grant.resource !== endpoint) return undefined;
+      if (endpoint !== resource && !(await findResource(endpoint))) return undefined;
       return {
         subject: grant.subject,
         clientId: grant.clientId,
         grantId: grant.id,
+        resource: grant.resource,
         scopes: grant.scopes,
         expiresAt: grant.accessExpiresAt,
         extra: grant.extra,
       };
     },
 
-    /** 401 telling MCP clients where to start OAuth. Pass `invalid` when a token was sent but rejected. */
-    unauthorized(invalid = false): Response {
+    /** 401 telling MCP clients where to start OAuth. Pass `invalid` when a token was sent but rejected, and the endpoint when it is an extra one. */
+    unauthorized(invalid = false, endpoint: string = resource): Response {
       const error = invalid ? ', error="invalid_token", error_description="The access token is invalid or expired"' : '';
       return new Response(JSON.stringify({ error: invalid ? 'invalid_token' : 'unauthorized' }), {
         status: 401,
         headers: {
           'Content-Type': 'application/json',
-          'WWW-Authenticate': `Bearer resource_metadata="${resourceMetadataUrl}"${error}`,
+          'WWW-Authenticate': `Bearer resource_metadata="${metadataUrl(endpoint)}"${error}`,
           ...cors,
         },
       });
     },
 
     /** 403 for a valid token that lacks a scope. */
-    insufficientScope(scopes: string[]): Response {
+    insufficientScope(scopes: string[], endpoint: string = resource): Response {
       return new Response(JSON.stringify({ error: 'insufficient_scope' }), {
         status: 403,
         headers: {
           'Content-Type': 'application/json',
-          'WWW-Authenticate': `Bearer error="insufficient_scope", scope="${scopes.join(' ')}", resource_metadata="${resourceMetadataUrl}"`,
+          'WWW-Authenticate': `Bearer error="insufficient_scope", scope="${scopes.join(' ')}", resource_metadata="${metadataUrl(endpoint)}"`,
           ...cors,
         },
       });
@@ -637,11 +688,12 @@ export function createOAuthServer(options: OAuthServerOptions) {
     async grants(subject: string): Promise<GrantView[]> {
       return (await store.listGrants(subject))
         .filter((grant) => grant.refreshExpiresAt > now())
-        .map(({ id, clientId, clientName, redirectLabel, scopes, createdAt, refreshExpiresAt, extra }) => ({
+        .map(({ id, clientId, clientName, redirectLabel, resource, scopes, createdAt, refreshExpiresAt, extra }) => ({
           id,
           clientId,
           clientName,
           redirectLabel,
+          resource,
           scopes,
           createdAt,
           refreshExpiresAt,

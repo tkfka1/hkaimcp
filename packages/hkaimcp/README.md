@@ -77,6 +77,9 @@ const redirectTo = await oauth.approve(requestId, { subject: userId, scopes: ['r
 - Moving an OAuth server already in production: keep the existing token format (e.g. `ko_`) with `tokenFormats` and write an
   `OAuthStore` over the existing tables, and connected clients stay connected. `authMethods` limits client authentication methods.
 - `offline_access` is accepted. It is not shown as a permission and is kept on the grant.
+- `extraResources`: more MCP endpoints on the same origin (one per tenant or connected site, e.g. `/kongroo/mcp`) behind the
+  same sign-in. Return `{ name }` for a URL that exists. A token works only for the endpoint it was approved for: call
+  `authenticate(header, endpoint)` and `unauthorized(invalid, endpoint)` with the endpoint that was requested.
 - `clientIdMetadataDocuments: true`: a client whose client_id is an HTTPS URL (OAuth Client ID Metadata Documents, MCP
   2025-11-25) is checked against the JSON at that URL instead of registering. Public addresses only, up to 5 KB, cached per
   `Cache-Control` (5 minutes to a day) in the store. Its `client_id` must be its own URL, it may not carry a secret, and only

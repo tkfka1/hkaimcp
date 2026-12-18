@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- New `extraResources` option of `createOAuthServer`: several MCP endpoints on one origin (one per tenant or connected site,
+  e.g. `/kongroo/mcp`) behind one sign-in. Each has its own resource metadata, and a token works only for the endpoint it was
+  approved for: pass the endpoint to `authenticate`, `unauthorized` and `insufficientScope`.
+- `PendingView`, `GrantView` and `AccessInfo` have `resource`, the endpoint a connection is for.
+
+Nothing changes without the option.
+
 ## 1.1.0
 
 MCP events became an official extension ([SEP-3415](https://github.com/modelcontextprotocol/ext-events), final
